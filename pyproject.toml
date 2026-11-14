@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ultools"
+version = "0.1.0"
+description = "Universal Local AI Tools - 本机通用工具服务（MCP stdio，7 个只读/新建工具）"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp==2.3.0",
+    "pyyaml==6.0.3",
+]
+
+[project.optional-dependencies]
+# 固定版本，不使用浮动范围
+dev = ["pytest==9.2.0"]
+
+[project.scripts]
+ultools = "ultools.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ultools = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

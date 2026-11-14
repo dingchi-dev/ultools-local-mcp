@@ -1,0 +1,258 @@
+"""MCP stdio 服务端（第一版唯一传输方式）。
+
+依据（已核对 mcp 2.3.0 实际源码与 API）：
+  - `mcp.server.mcpserver.MCPServer`（2.x 中 FastMCP 的改名）
+  - `server.run_stdio_async()` 内部自行接管 fd 0/1：进入时把 fd1 指向 stderr、
+    fd0 指向 NUL，协议帧走私有副本；退出时还原。
+    => 本模块**绝不自己 dup/dup2**，也绝不向 stdout 写任何东西。
+  - Windows 下 SDK 依赖 pywin32 调用 SetStdHandle 完成 Win32 句柄槽重绑；
+    缺 pywin32 会在 import 阶段失败，故它是硬依赖。
+
+stdout 纪律：
+  - 模块级无任何输出
+  - 日志只走 FileHandler + StreamHandler(sys.stderr)
+  - 异常只写日志与 stderr，不 print 到 stdout
+"""
+from __future__ import annotations
+
+import logging
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__, audit, errors, policy, registry, schemas
+import ultools.tools  # noqa: F401  触发 7 个工具注册
+
+_LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
+_LOGGER = logging.getLogger("ultools.mcp")
+
+_ERRORS_WITH_HINT = {
+    errors.E_PATH_OUTSIDE_ALLOWLIST,
+    errors.E_PATH_DENIED,
+    errors.E_SENSITIVE_DENIED,
+    errors.E_PATH_REPARSE_DETECTED,
+    errors.E_PATH_HARDLINK_DENIED,
+    errors.E_PATH_RACE_DETECTED,
+    errors.E_PATH_UNVERIFIABLE,
+}
+
+
+def _configure_logging() -> None:
+    """只写文件 + stderr。**不添加 stdout handler。**"""
+    level_name = os.environ.get("ULTOOLS_LOG_LEVEL", "INFO").upper()
+    level = getattr(logging, level_name, logging.INFO)
+    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
+    try:
+        _LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handlers.insert(0, logging.FileHandler(_LOG_DIR / "ultools-mcp.log", encoding="utf-8"))
+    except OSError:
+        pass
+    logging.basicConfig(
+        level=level,
+        handlers=handlers,
+        force=True,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+
+
+def _load_policy() -> policy.Policy:
+    cfg = Path(__file__).resolve().parents[2] / "config" / "policy.yaml"
+    if cfg.exists():
+        try:
+            return policy.load_policy_yaml(cfg)
+        except errors.ToolError as exc:
+            _LOGGER.warning("配置加载失败，回退默认策略: %s", exc.code)
+    return policy.Policy()
+
+
+def _make_ctx() -> registry.Ctx:
+    audit_dir = Path(__file__).resolve().parents[2] / "logs"
+    return registry.Ctx(
+        policy=_POLICY,
+        audit=audit.AuditLog(audit_dir),
+        call_id=schemas.new_call_id(),
+        client="mcp-stdio",
+    )
+
+
+_POLICY: policy.Policy = policy.Policy()
+
+
+def _invoke(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    """统一入口：registry 负责校验 + 策略 + 审计，并把异常转成结构化失败。"""
+    global _POLICY
+    if not isinstance(_POLICY, policy.Policy):
+        _POLICY = policy.Policy()
+    ctx = _make_ctx()
+    ctx.policy = _POLICY
+    result = registry.call(tool, args, ctx)
+    _LOGGER.info(
+        "tool=%s ok=%s code=%s",
+        tool,
+        result.get("ok"),
+        (result.get("error") or {}).get("code", "-"),
+    )
+    return result
+
+
+def build_server() -> Any:
+    from mcp.server.mcpserver import MCPServer
+
+    server = MCPServer(
+        name="ultools",
+        title="Universal Local AI Tools",
+        version=__version__,
+        instructions=(
+            "本机通用文件工具箱。仅允许访问 E:\\AI_Workspace；E:\\文章 永久禁止。"
+            "所有工具返回统一信封 {ok, data|error, meta}。"
+            "读取类工具的内容会返回给 AI 客户端，可能被发送至云端模型服务商。"
+        ),
+        log_level="WARNING",
+    )
+
+    @server.tool(
+        name="ult_health",
+        description=(
+            "环境健康检查：Python 版本、依赖库是否可用、外部程序是否存在（仅检测存在性，不执行）、"
+            "策略是否加载、工作目录是否存在。"
+        ),
+    )
+    def ult_health() -> dict[str, Any]:
+        return _invoke("ult_health", {})
+
+    @server.tool(
+        name="ult_fs_list",
+        description=(
+            "列出目录内容（不递归）。按目录句柄枚举，不跟随符号链接/junction；"
+            "命中敏感规则的条目会被过滤，只返回 filtered_count，不返回其名称。"
+        ),
+    )
+    def ult_fs_list(path: str, max_entries: int = 200) -> dict[str, Any]:
+        return _invoke("ult_fs_list", {"path": path, "max_entries": max_entries})
+
+    @server.tool(
+        name="ult_fs_stat",
+        description=(
+            "读取单个文件或目录的元信息（大小、类型、是否为重解析点、硬链接数、文件 ID）。"
+            "可选计算 SHA256（受策略上限约束）。不返回正文。"
+        ),
+    )
+    def ult_fs_stat(path: str, with_hash: bool = False) -> dict[str, Any]:
+        return _invoke("ult_fs_stat", {"path": path, "with_hash": with_hash})
+
+    @server.tool(
+        name="ult_fs_read_text",
+        description=(
+            "读取纯文本文件。⚠️ 内容会返回给 AI 客户端，可能被发送至云端模型服务商；"
+            "请勿用于机密文件。超上限直接报错，不静默截断。"
+        ),
+    )
+    def ult_fs_read_text(
+        path: str,
+        max_bytes: int = 1048576,
+        encoding: str = "auto",
+        with_head_tail: bool = False,
+    ) -> dict[str, Any]:
+        return _invoke(
+            "ult_fs_read_text",
+            {
+                "path": path,
+                "max_bytes": max_bytes,
+                "encoding": encoding,
+                "with_head_tail": with_head_tail,
+            },
+        )
+
+    @server.tool(
+        name="ult_fs_write_text_new",
+        description=(
+            "新建文本文件。**不具备覆盖能力**：目标已存在时返回 E_EXISTS。父目录必须已存在。"
+        ),
+    )
+    def ult_fs_write_text_new(path: str, content: str, encoding: str = "utf-8") -> dict[str, Any]:
+        return _invoke(
+            "ult_fs_write_text_new",
+            {"path": path, "content": content, "encoding": encoding},
+        )
+
+    @server.tool(
+        name="ult_office_excel_read",
+        description=(
+            "读取 Excel(.xlsx) 为结构化数据（表头 + 行）。只读打开，不加载样式、不执行宏。"
+            "⚠️ 内容会返回给 AI 客户端，可能被发送至云端模型服务商。"
+        ),
+    )
+    def ult_office_excel_read(
+        path: str,
+        sheet: str | None = None,
+        header_row: int = 1,
+        max_rows: int = 200,
+        max_cols: int = 50,
+        list_sheets: bool = False,
+    ) -> dict[str, Any]:
+        args: dict[str, Any] = {
+            "path": path,
+            "header_row": header_row,
+            "max_rows": max_rows,
+            "max_cols": max_cols,
+            "list_sheets": list_sheets,
+        }
+        if sheet is not None:
+            args["sheet"] = sheet
+        return _invoke("ult_office_excel_read", args)
+
+    @server.tool(
+        name="ult_office_word_read",
+        description=(
+            "读取 Word(.docx) 的段落与表格（有字符/表格数量上限）。只读，不执行宏。"
+            "⚠️ 内容会返回给 AI 客户端，可能被发送至云端模型服务商。"
+        ),
+    )
+    def ult_office_word_read(
+        path: str,
+        include_tables: bool = True,
+        max_chars: int = 50000,
+        max_tables: int = 10,
+    ) -> dict[str, Any]:
+        return _invoke(
+            "ult_office_word_read",
+            {
+                "path": path,
+                "include_tables": include_tables,
+                "max_chars": max_chars,
+                "max_tables": max_tables,
+            },
+        )
+
+    return server
+
+
+def main() -> int:
+    """stdio 入口。任何失败只写 stderr / 日志文件。"""
+    _configure_logging()
+    global _POLICY
+    try:
+        _POLICY = _load_policy()
+        _LOGGER.info("策略已加载 allow=%s deny=%d", _POLICY.allowlist, len(_POLICY.denylist))
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("策略加载异常，使用默认策略")
+        _POLICY = policy.Policy()
+
+    try:
+        server = build_server()
+        # SDK 自管 fd 0/1 的重定向与还原，此处不介入
+        import anyio
+
+        anyio.run(server.run_stdio_async)
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("MCP 服务启动/运行失败")
+        print("fatal: see logs/ultools-mcp.log", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

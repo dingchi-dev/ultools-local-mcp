@@ -1,0 +1,30 @@
+# 运行产物
+logs/
+runtime/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 环境与密钥（绝不入库）
+.env
+.env.*
+*.pem
+*.key
+
+# 编辑器
+.vscode/
+.idea/
+
+# 额外保险
+*.jsonl
+Thumbs.db
+.DS_Store
