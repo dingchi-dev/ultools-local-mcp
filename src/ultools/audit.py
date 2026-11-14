@@ -90,14 +90,39 @@ class AuditLog:
         log_dir: str | os.PathLike[str],
         *,
         max_file_bytes: int = 10 * 1024 * 1024,
+        keep_days: int = 30,
         enabled: bool = True,
     ) -> None:
         self.dir = Path(log_dir)
         self.max_file_bytes = max_file_bytes
+        #: 保留天数；<=0 表示不清理。对应 policy.yaml 的 limits/audit.keep_days。
+        self.keep_days = keep_days
         self.enabled = enabled
         self._lock = threading.Lock()
+        self._cleaned = False
         if enabled:
             self.dir.mkdir(parents=True, exist_ok=True)
+
+    def _cleanup_old(self) -> None:
+        """删除超过 keep_days 的审计文件。每个进程只执行一次。"""
+        if self._cleaned or self.keep_days <= 0:
+            return
+        self._cleaned = True
+        cutoff = time.time() - self.keep_days * 86400
+        try:
+            # 用 os.listdir 而非 Path.glob：后者内部走 os.scandir，
+            # 会被测试里对 os.scandir 的 monkeypatch 干扰。
+            for name in os.listdir(self.dir):
+                if not (name.startswith("audit-") and ".jsonl" in name):
+                    continue
+                f = self.dir / name
+                try:
+                    if f.is_file() and f.stat().st_mtime < cutoff:
+                        f.unlink()
+                except OSError:
+                    continue
+        except OSError:
+            pass
 
     def _path_for(self, now: datetime) -> Path:
         return self.dir / f"audit-{now.strftime('%Y-%m-%d')}.jsonl"
@@ -115,6 +140,7 @@ class AuditLog:
 
         with self._lock:
             try:
+                self._cleanup_old()
                 self._rotate_if_needed(path)
                 with open(path, "a", encoding="utf-8", newline="\n") as fh:
                     fh.write(line)

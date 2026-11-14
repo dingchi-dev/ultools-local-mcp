@@ -37,6 +37,19 @@ def _iso(ns: int) -> str:
     return datetime.fromtimestamp(ns / 1e9).astimezone().isoformat(timespec="seconds")
 
 
+def _suggest_available_name(parent_real: str, name: str, limit: int = 20) -> str | None:
+    """在**不创建任何文件**的前提下，探测一个当前不冲突的同目录路径。
+
+    仅做只读存在性检查；返回完整路径。找不到可用名字时返回 None。
+    """
+    stem, ext = os.path.splitext(name)
+    for i in range(2, limit + 2):
+        candidate = os.path.join(parent_real, f"{stem}_{i}{ext}")
+        if not os.path.lexists(candidate):
+            return candidate
+    return None
+
+
 # ---------------------------------------------------------------------------
 # 1. ult_fs_list
 # ---------------------------------------------------------------------------
@@ -259,7 +272,20 @@ def fs_write_text_new(args: dict, ctx: Ctx) -> dict:
     finally:
         winfs.close_handle(ph)
 
-    fd, vh = winfs.create_new_file_verified(parent_real, name, verify=ctx.policy.verifier())
+    try:
+        fd, vh = winfs.create_new_file_verified(parent_real, name, verify=ctx.policy.verifier())
+    except errors.ExistsError as exc:
+        suggestion = _suggest_available_name(parent_real, name)
+        raise errors.ExistsError(
+            errors.E_EXISTS,
+            "目标已存在，本工具不覆盖",
+            hint=(
+                f"可改用不冲突的路径：{suggestion}（仅为建议，创建时仍会做独占性检查）"
+                if suggestion
+                else "同目录下未找到可用的备用名，请自行指定一个新的文件名"
+            ),
+            extra={"suggested_path": suggestion} if suggestion else None,
+        ) from exc
     try:
         os.write(fd, payload)
         os.fsync(fd)

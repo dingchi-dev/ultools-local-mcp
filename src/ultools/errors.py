@@ -52,16 +52,27 @@ class ToolError(Exception):
     code: str = E_INTERNAL
     default_hint: str | None = None
 
-    def __init__(self, code: str | None = None, message: str = "", hint: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str | None = None,
+        message: str = "",
+        hint: str | None = None,
+        extra: dict | None = None,
+    ) -> None:
         self.code = code or type(self).code
         self.message = message or self.code
         self.hint = hint if hint is not None else type(self).default_hint
+        #: 附加的结构化字段（如 suggested_path）；由 to_dict 合并进 error 对象。
+        #: 注意：这只是**建议**，不改变任何实际执行语义。
+        self.extra = extra or {}
         super().__init__(f"[{self.code}] {self.message}")
 
     def to_dict(self) -> dict:
         d: dict = {"code": self.code, "message": self.message}
         if self.hint:
             d["hint"] = self.hint
+        if self.extra:
+            d.update(self.extra)
         return d
 
 

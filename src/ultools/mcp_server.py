@@ -16,6 +16,7 @@ stdout 纪律：
 from __future__ import annotations
 
 import logging
+import logging.handlers
 import os
 import sys
 from pathlib import Path
@@ -45,7 +46,17 @@ def _configure_logging() -> None:
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
     try:
         _LOG_DIR.mkdir(parents=True, exist_ok=True)
-        handlers.insert(0, logging.FileHandler(_LOG_DIR / "ultools-mcp.log", encoding="utf-8"))
+        # 用 RotatingFileHandler：单个日志 10 MB 封顶，保留 5 个备份，总计上限约 60 MB。
+        # 普通 FileHandler 会无限增长。
+        handlers.insert(
+            0,
+            logging.handlers.RotatingFileHandler(
+                _LOG_DIR / "ultools-mcp.log",
+                maxBytes=10 * 1024 * 1024,
+                backupCount=5,
+                encoding="utf-8",
+            ),
+        )
     except OSError:
         pass
     logging.basicConfig(
@@ -107,6 +118,22 @@ def build_server() -> Any:
             "本机通用文件工具箱。仅允许访问 E:\\AI_Workspace；E:\\文章 永久禁止。"
             "所有工具返回统一信封 {ok, data|error, meta}。"
             "读取类工具的内容会返回给 AI 客户端，可能被发送至云端模型服务商。"
+            "\n\n"
+            "【典型组合工作流】\n"
+            "1) 了解一个目录：ult_fs_list 列条目 → 对感兴趣的文件 ult_fs_stat 看大小/时间。\n"
+            "2) 读一份资料：ult_fs_read_text（文本）或 ult_office_excel_read / "
+            "ult_office_word_read（Office）。不需要先调 ult_health。\n"
+            "3) 分析并落盘：读 → 分析 → ult_fs_write_text_new 写入新文件 → "
+            "需要确认时用 ult_fs_read_text 读回校验。\n"
+            "4) 保存结果时若返回 E_EXISTS，说明同名文件已存在；本工具**不会覆盖**，"
+            "请改用 error.suggested_path 或换一个带日期的新文件名重新创建。\n"
+            "5) 遇到 E_PATH_OUTSIDE_ALLOWLIST：说明路径不在 E:\\AI_Workspace 内，"
+            "**不要反复重试同一路径**，请告知用户把文件放到工作区内。\n"
+            "\n"
+            "【注意】\n"
+            "- 没有删除、移动、覆盖、创建目录的能力；最坏情况只会多出一个文件。\n"
+            "- ult_fs_write_text_new 的父目录必须已存在。\n"
+            "- 只有怀疑环境异常时才调用 ult_health。"
         ),
         log_level="WARNING",
     )
