@@ -73,10 +73,11 @@ nNumberOfLinks > 1 → 硬链接拒绝 E_PATH_HARDLINK_DENIED
 `src/ultools/policy.py`：
 
 ```python
-HARDCODED_DENY: tuple[str, ...] = ("E:\\文章",)
+# 默认空。使用者可把不希望被任何配置解除的路径写在这里，例如 ("D:\\private",)。
+HARDCODED_DENY: tuple[str, ...] = ()
 ```
 
-在 `Policy.__post_init__` 中**强制合并**进 `denylist`。
+在 `Policy.__post_init__` 中**强制合并**进 `denylist`，因此即使 `policy.yaml` 被篡改也无法移除。
 
 **即使 `config/policy.yaml` 被删改，即使以编程方式构造 `Policy`，也无法移除。**
 
