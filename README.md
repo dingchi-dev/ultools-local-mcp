@@ -12,7 +12,7 @@
 让 AI **直接读取你本机的文件**，不必每次手动上传：
 
 ```
-你说：「分析 E:\AI_Workspace\scores.xlsx，把结论存成报告」
+你说：「分析 D:\workspace\scores.xlsx，把结论存成报告」
 AI 做：读 Excel → 分析 → 写新文件
 ```
 
@@ -51,8 +51,8 @@ AI 做：读 Excel → 分析 → 写新文件
 
 | 项 | 规则 |
 |----|------|
-| 白名单 | **仅 `E:\AI_Workspace`** |
-| 黑名单 | **`E:\文章` 永久禁止**（代码硬编码，改配置也删不掉）|
+| 白名单 | 在 `config/policy.yaml` 的 `allowlist` 中配置；**不配置则拒绝一切访问**（默认拒绝）|
+| 黑名单 | 在 `denylist` 中配置，命中即拒绝（优先于白名单）；也可写进 `policy.py` 的 `HARDCODED_DENY` 作永久禁令 |
 | 敏感名 | `.env` / `*.pem` / `*.key` / `id_rsa` / 含「密码/身份证/银行卡」等 → 拒绝或过滤（覆盖每一级路径）|
 | 路径校验 | 打开句柄后用 `GetFinalPathNameByHandleW` 取权威路径再校验；`..`、UNC、设备路径、ADS、junction、符号链接、硬链接全部拦截 |
 | 最坏情况 | **只会多出一个文件，不会毁掉一个文件** |
@@ -66,7 +66,7 @@ AI 做：读 Excel → 分析 → 写新文件
 ## 快速开始
 
 ```powershell
-cd E:\AI_Workspace
+cd D:\workspace
 dsh --profile ultools "调用 ult_health 检查环境"
 ```
 
@@ -94,17 +94,17 @@ UniversalLocalTools/
 ```
 
 配套：
-- `E:\AI_Workspace\dsh-ultools-bundle\` —— DSH 用的 MCP bundle
-- `E:\AI_Workspace\venv\` —— Python 3.12.10
-- `C:\Users\ROG\.dsh\profiles\ultools\` —— DSH 独立 profile
+- `D:\workspace\dsh-ultools-bundle\` —— DSH 用的 MCP bundle
+- `D:\workspace\venv\` —— Python 3.12.10
+- `C:\Users\<用户名>\.dsh\profiles\ultools\` —— DSH 独立 profile
 
 ---
 
 ## 测试
 
 ```powershell
-$env:PYTHONPATH = "E:\AI_Workspace\UniversalLocalTools\src"
-E:\AI_Workspace\venv\Scripts\python.exe -m pytest E:\AI_Workspace\UniversalLocalTools\tests -q
+$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
+D:\workspace\venv\Scripts\python.exe -m pytest D:\workspace\UniversalLocalTools\tests -q
 ```
 
 当前：**47 passed / 2 skipped / 0 failed**
@@ -127,10 +127,10 @@ pytest==9.2.0     # 仅开发
 
 ```powershell
 # 1. 先 dry-run 看会改什么
-E:\AI_Workspace\venv\Scripts\python.exe -m pip install --dry-run <包>==<版本>
+D:\workspace\venv\Scripts\python.exe -m pip install --dry-run <包>==<版本>
 
 # 2. 确认无升级/降级/替换后执行
-E:\AI_Workspace\venv\Scripts\python.exe -m pip install <包>==<版本>
+D:\workspace\venv\Scripts\python.exe -m pip install <包>==<版本>
 
 # 3. 跑全量测试
 # 4. 更新 requirements.lock（pip freeze）
@@ -146,7 +146,7 @@ E:\AI_Workspace\venv\Scripts\python.exe -m pip install <包>==<版本>
 ### 回退代码到 V1.0.0
 
 ```powershell
-cd E:\AI_Workspace\UniversalLocalTools
+cd D:\workspace\UniversalLocalTools
 git checkout v1.0.0 -- .
 git status
 ```
@@ -162,10 +162,10 @@ git checkout <commit> -- .
 
 ```powershell
 # 方式1：删掉整个 profile（不影响 web profile）
-Remove-Item "C:\Users\ROG\.dsh\profiles\ultools" -Recurse
+Remove-Item "C:\Users\<用户名>\.dsh\profiles\ultools" -Recurse
 
 # 方式2：只停用 MCP，保留 profile
-notepad "C:\Users\ROG\.dsh\profiles\ultools\cordis.patch.yml"
+notepad "C:\Users\<用户名>\.dsh\profiles\ultools\cordis.patch.yml"
 # 追加：
 #   - id: ultools-mcp
 #     disabled: true
@@ -174,12 +174,12 @@ notepad "C:\Users\ROG\.dsh\profiles\ultools\cordis.patch.yml"
 ### 彻底移除
 
 ```powershell
-Remove-Item "E:\AI_Workspace\UniversalLocalTools" -Recurse
-Remove-Item "E:\AI_Workspace\dsh-ultools-bundle" -Recurse
-Remove-Item "C:\Users\ROG\.dsh\profiles\ultools" -Recurse
+Remove-Item "D:\workspace\UniversalLocalTools" -Recurse
+Remove-Item "D:\workspace\dsh-ultools-bundle" -Recurse
+Remove-Item "C:\Users\<用户名>\.dsh\profiles\ultools" -Recurse
 ```
 
-> `E:\AI_Workspace\venv` 可保留（其他项目可能也在用）。
+> `D:\workspace\venv` 可保留（其他项目可能也在用）。
 
 ---
 

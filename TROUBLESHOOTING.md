@@ -6,8 +6,8 @@
 |--------|------|--------|
 | `E_EXISTS` | 目标已存在 | 看 `error.suggested_path`，或换带日期的新文件名 |
 | `E_NOT_FOUND` | 路径或父目录不存在 | 检查拼写；**父目录必须先存在**（无 mkdir 工具）|
-| `E_PATH_OUTSIDE_ALLOWLIST` | 超出 `E:\AI_Workspace` | 把文件移进工作区 |
-| `E_PATH_DENIED` | 命中黑名单（`E:\文章`）| **不允许绕过** |
+| `E_PATH_OUTSIDE_ALLOWLIST` | 超出 `D:\workspace` | 把文件移进工作区 |
+| `E_PATH_DENIED` | 命中黑名单（`D:\private`）| **不允许绕过** |
 | `E_SENSITIVE_DENIED` | 命中敏感名 | 改名或换文件 |
 | `E_TOO_LARGE` | 超体积上限 | 读上限 5 MB，写上限 1 MB |
 | `E_NOT_TEXT` | 不是文本文件 | 二进制文件无法用 `read_text` |
@@ -30,8 +30,8 @@
 dsh --profile ultools --dump-config | Select-String "ultools-mcp"
 
 # ② 直接测服务端能不能起来
-$env:PYTHONPATH = "E:\AI_Workspace\UniversalLocalTools\src"
-E:\AI_Workspace\venv\Scripts\python.exe -m ultools health
+$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
+D:\workspace\venv\Scripts\python.exe -m ultools health
 ```
 
 失败时常见原因：
@@ -48,7 +48,7 @@ E:\AI_Workspace\venv\Scripts\python.exe -m ultools health
 ### 症状 3：`ModuleNotFoundError: ultools`
 
 ```powershell
-$env:PYTHONPATH = "E:\AI_Workspace\UniversalLocalTools\src"
+$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
 ```
 
 MCP 配置里也要有 `env.PYTHONPATH`。
@@ -76,7 +76,7 @@ dsh --profile ultools --dump-config | Select-String "serverName"
 多半是**父目录不存在**：
 
 ```powershell
-Test-Path (Split-Path "E:\AI_Workspace\newdir\a.txt")   # 应为 True
+Test-Path (Split-Path "D:\workspace\newdir\a.txt")   # 应为 True
 ```
 
 V1 **没有 mkdir 工具**，请先在资源管理器里建好目录。
@@ -90,14 +90,14 @@ V1 **没有 mkdir 工具**，请先在资源管理器里建好目录。
 手动清理：
 
 ```powershell
-Remove-Item "E:\AI_Workspace\UniversalLocalTools\logs\*" -Force
+Remove-Item "D:\workspace\UniversalLocalTools\logs\*" -Force
 ```
 
 ### 症状 8：测试失败
 
 ```powershell
-$env:PYTHONPATH = "E:\AI_Workspace\UniversalLocalTools\src"
-E:\AI_Workspace\venv\Scripts\python.exe -m pytest E:\AI_Workspace\UniversalLocalTools\tests -q
+$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
+D:\workspace\venv\Scripts\python.exe -m pytest D:\workspace\UniversalLocalTools\tests -q
 ```
 
 预期：`47 passed, 2 skipped`。
@@ -109,17 +109,17 @@ E:\AI_Workspace\venv\Scripts\python.exe -m pytest E:\AI_Workspace\UniversalLocal
 
 ```powershell
 # 环境自检
-$env:PYTHONPATH = "E:\AI_Workspace\UniversalLocalTools\src"
-E:\AI_Workspace\venv\Scripts\python.exe -m ultools health
+$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
+D:\workspace\venv\Scripts\python.exe -m ultools health
 
 # 命令行直接调工具（绕过 AI）
-E:\AI_Workspace\venv\Scripts\python.exe -m ultools list "E:\AI_Workspace"
-E:\AI_Workspace\venv\Scripts\python.exe -m ultools read "E:\AI_Workspace\a.txt"
-E:\AI_Workspace\venv\Scripts\python.exe -m ultools excel "E:\AI_Workspace\t.xlsx"
+D:\workspace\venv\Scripts\python.exe -m ultools list "D:\workspace"
+D:\workspace\venv\Scripts\python.exe -m ultools read "D:\workspace\a.txt"
+D:\workspace\venv\Scripts\python.exe -m ultools excel "D:\workspace\t.xlsx"
 
 # 看最近的调用与错误
-Get-Content "E:\AI_Workspace\UniversalLocalTools\logs\ultools-mcp.log" -Tail 30
-Get-Content "E:\AI_Workspace\UniversalLocalTools\logs\audit-*.jsonl" -Tail 10
+Get-Content "D:\workspace\UniversalLocalTools\logs\ultools-mcp.log" -Tail 30
+Get-Content "D:\workspace\UniversalLocalTools\logs\audit-*.jsonl" -Tail 10
 
 # 看配置合成结果
 dsh --profile ultools --dump-config
@@ -130,7 +130,7 @@ dsh --profile ultools --dump-config
 ## 四、极端情况：一切都坏了
 
 ```powershell
-cd E:\AI_Workspace\UniversalLocalTools
+cd D:\workspace\UniversalLocalTools
 git checkout v1.0.0 -- .        # 回退代码
 ```
 

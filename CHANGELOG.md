@@ -26,8 +26,8 @@
   - `ult_office_word_read`（L0）docx 只读
 
 - **安全机制**
-  - 白名单仅 `E:\AI_Workspace`
-  - `E:\文章` 硬编码永久禁止（`HARDCODED_DENY`）
+  - 白名单仅 `D:\workspace`
+  - `D:\private` 硬编码永久禁止（`HARDCODED_DENY`）
   - 25 条敏感名规则，覆盖每一级路径
   - 句柄级权威路径校验（`GetFinalPathNameByHandleW`）
   - 重解析点 / 硬链接检测
@@ -44,7 +44,7 @@
 
 ### 修复
 
-- `E:\文章` 原先返回 `E_PATH_OUTSIDE_ALLOWLIST`，改为 **黑名单优先** → `E_PATH_DENIED`
+- `D:\private` 原先返回 `E_PATH_OUTSIDE_ALLOWLIST`，改为 **黑名单优先** → `E_PATH_DENIED`
 - 目录枚举结果包含 `.` 和 `..` 伪条目 → 已过滤
 - 不存在的路径被误映射为 `E_PATH_UNVERIFIABLE` → 区分 `E_NOT_FOUND` / `E_PATH_DENIED`
 - `policy.yaml` 写了 `keep_days: 30` 但代码**从未实现** → 已实现按天清理

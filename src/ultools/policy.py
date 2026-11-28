@@ -19,11 +19,12 @@ from pathlib import Path
 
 from . import errors, winfs
 
-#: 永久禁令：即使 policy.yaml 被删改、即使以编程方式构造 Policy，也必须生效。
-HARDCODED_DENY: tuple[str, ...] = ("E:\\文章",)
+#: 永久禁令：写在这里的路径，即使 policy.yaml 被删改、即使以编程方式构造 Policy，也必须拒绝。
+#: 默认留空；如需永久禁止某个目录（例如私人文件夹），把绝对路径加进来，如 ("D:\\private",)。
+HARDCODED_DENY: tuple[str, ...] = ()
 
-#: 第一版白名单默认值（仅此一处）
-DEFAULT_ALLOW: tuple[str, ...] = ("E:\\AI_Workspace",)
+#: 白名单默认值。默认 **拒绝一切**：实际白名单请写在 config/policy.yaml 的 allowlist 里。
+DEFAULT_ALLOW: tuple[str, ...] = ()
 
 #: 模式
 MODE_READ = "read"

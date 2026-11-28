@@ -29,9 +29,9 @@ winfs.open_*_verified()  ←─ 句柄级权威路径校验（防 TOCTOU/链接�
 
 ### 防线 2：实路径 + 黑白名单（`policy.check_access`）
 
-- **黑名单优先于白名单** → `E:\文章` 返回 `E_PATH_DENIED`（更具体、可审计）
-- 白名单：仅 `E:\AI_Workspace`
-- 黑名单：`E:\文章` + 配置项
+- **黑名单优先于白名单** → 命中黑名单返回 `E_PATH_DENIED`（更具体、可审计）
+- 白名单：`config/policy.yaml` 的 `allowlist`（默认空 → 拒绝一切）
+- 黑名单：`denylist` + `HARDCODED_DENY`（默认空；使用者可自行加入永久禁令）
 
 ### 防线 3：敏感名（覆盖每一级路径）
 
@@ -110,7 +110,7 @@ HARDCODED_DENY: tuple[str, ...] = ("E:\\文章",)
 
 ## 六、DSH profile 权限
 
-`C:\Users\ROG\.dsh\profiles\ultools\cordis.patch.yml`：
+`C:\Users\<用户名>\.dsh\profiles\ultools\cordis.patch.yml`：
 
 | 预设 | sandbox | approval |
 |------|---------|----------|
@@ -155,7 +155,7 @@ HARDCODED_DENY: tuple[str, ...] = ("E:\\文章",)
 
 | 禁止 | 机制 |
 |------|------|
-| 访问 `E:\文章` | 硬编码 `HARDCODED_DENY` |
+| 访问 `D:\private` | 硬编码 `HARDCODED_DENY` |
 | 访问白名单之外 | `policy.check_access` |
 | 读取密钥/证件类文件 | 敏感名规则（每一级路径）|
 | 执行任意命令 | 7 个工具中不存在此能力 |
