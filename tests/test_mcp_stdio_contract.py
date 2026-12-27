@@ -88,6 +88,7 @@ class McpSession:
             env={**ENV, **(env_extra or {})},
         )
         self._q: queue.Queue[bytes | None] = queue.Queue()
+        self.transcript = bytearray()
         self._id = 0
         self._t = threading.Thread(target=self._pump, daemon=True)
         self._t.start()
@@ -98,6 +99,7 @@ class McpSession:
                 line = self.p.stdout.readline()
                 if not line:
                     break
+                self.transcript.extend(line)
                 self._q.put(line)
         except Exception:  # noqa: BLE001
             pass
@@ -145,6 +147,8 @@ class McpSession:
         except subprocess.TimeoutExpired:
             self.p.kill()
             self.p.wait(timeout=5)
+        self._t.join(timeout=5)
+        assert not self._t.is_alive(), "服务退出后仍未读完 stdout"
 
     def __enter__(self) -> "McpSession":
         return self
@@ -305,14 +309,17 @@ def test_C6_pollution_is_detected(tmp_path):
 # C7 (M6)  对照组：正常启动时检测器必须通过
 # ===========================================================================
 def test_C7_clean_server_passes_check():
-    p = subprocess.Popen(
-        [PY, "-m", "ultools.mcp_server"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=CWD, env=ENV,
-    )
-    out, _ = p.communicate(_init_payload(), timeout=60)
-    frames = assert_pure_protocol(out)
+    # communicate() 写完就关闭 stdin，服务可能在发回第二帧之前收到 EOF。
+    # 按客户端实际顺序等待两次响应，退出后再检查包括尾部在内的全部输出。
+    with McpSession() as s:
+        first = s.request("initialize", INIT_PARAMS)
+        s.notify("notifications/initialized")
+        second = s.request("tools/list")
+    assert s.p.returncode == 0
+    frames = assert_pure_protocol(bytes(s.transcript))
     assert len(frames) >= 2, f"协议帧过少: {len(frames)}"
+    assert first in frames and first["result"]["serverInfo"]["name"] == "ultools"
+    assert second in frames and {t["name"] for t in second["result"]["tools"]} == EXPECTED_TOOLS
 
 
 def test_C8_mcp_allowed_round_trip_with_one_tool_disabled(tmp_path):
