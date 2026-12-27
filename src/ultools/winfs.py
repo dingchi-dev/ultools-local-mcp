@@ -75,6 +75,29 @@ class BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
+_k32.GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+_k32.GetLongPathNameW.restype = wintypes.DWORD
+
+
+def long_path(path: str) -> str:
+    """Expand existing 8.3 names in a policy root without following a junction."""
+    if "~" not in path:
+        return path
+    # A denied child may not exist yet. Expand its existing parent as well.
+    head, tail = path, []
+    buf = ctypes.create_unicode_buffer(32768)
+    while "~" in head:
+        length = _k32.GetLongPathNameW(head, buf, len(buf))
+        if 0 < length < len(buf):
+            return os.path.join(buf.value, *reversed(tail))
+        parent, name = os.path.split(head)
+        if not name or head == parent:
+            break
+        tail.append(name)
+        head = parent
+    return path
+
+
 _k32.CreateFileW.argtypes = [
     wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,

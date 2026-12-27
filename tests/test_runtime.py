@@ -57,7 +57,7 @@ def test_cli_initialization_and_disabled_policy(target, tmp_path, capsys):
     assert main(["init", "--workspace", str(root)]) == 0
     assert main(["init", "--workspace", str(tmp_path)]) == 1
     cfg = runtime.read_config()
-    assert cfg["allowlist"] == [str(root)]
+    assert cfg["allowlist"] == [str(root.resolve())]
     cfg["disabled_tools"] = ["ult_fs_write_text_new"]
     runtime.save_config(cfg)
     capsys.readouterr()
@@ -88,3 +88,22 @@ def test_non_default_sizes_and_audit_policy(target, sandbox, ctx):
     sample.write_bytes(b"hello!")
     too_big = registry.call("ult_fs_read_text", {**item, "max_bytes": 20}, ctx)
     assert too_big["error"]["code"] == "E_TOO_LARGE"
+
+
+def test_short_temp_root_matches_long_windows_paths(monkeypatch, tmp_path):
+    from ultools import policy, winfs
+
+    short = r"C:\Users\RUNNER~1"
+    expanded = r"C:\Users\runneradmin"
+
+    def get_long(name, buf, size):
+        if name != short:
+            return 0
+        buf.value = expanded
+        return len(expanded)
+
+    monkeypatch.setattr(winfs._k32, "GetLongPathNameW", get_long)
+    pol = policy.Policy(allowlist=(short,), denylist=(short + r"\private",))
+    pol.verify_real_path(expanded + r"\notes.txt")
+    assert pol.denylist == (expanded + r"\private",)
+    assert winfs.long_path(str(tmp_path)) == str(tmp_path)

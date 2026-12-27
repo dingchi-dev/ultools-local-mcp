@@ -115,9 +115,12 @@ class Policy:
     audit_days: int = 30
 
     def __post_init__(self) -> None:
+        # Compare configured paths using the long names returned by Windows handles.
+        self.allowlist = tuple(winfs.long_path(str(p)) for p in self.allowlist)
         merged: list[str] = []
         seen: set[str] = set()
         for p in (*self.denylist, *HARDCODED_DENY):
+            p = winfs.long_path(str(p))
             k = _norm(p)
             if k not in seen:
                 seen.add(k)
