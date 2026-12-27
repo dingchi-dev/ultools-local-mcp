@@ -1,3 +1,11 @@
+# 本机配置与工具
+.venv*/
+config/policy.local.yaml
+config/*.tmp
+htmlcov/
+.coverage*
+coverage.xml
+
 # 运行产物
 logs/
 runtime/

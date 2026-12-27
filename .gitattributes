@@ -2,6 +2,7 @@
 * text=auto eol=lf
 
 # 显式声明二进制/非文本类型，防止被误转换
+*.gif binary
 *.png binary
 *.jpg binary
 *.ico binary

@@ -104,6 +104,9 @@ _k32.SetFilePointer.argtypes = [
 ]
 _k32.SetFilePointer.restype = wintypes.DWORD
 
+_k32.SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong, ctypes.c_void_p, wintypes.DWORD]
+_k32.SetFilePointerEx.restype = wintypes.BOOL
+
 _k32.ReadFile.argtypes = [
     wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
     ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
@@ -227,9 +230,21 @@ def _build_handle(h: int, *, fd: int | None, verify: Callable[[str], None]) -> V
 
 
 def close_handle(vh: VerifiedHandle) -> None:
-    if vh.handle:
+    if vh.handle and vh.fd is None:
         _k32.CloseHandle(wintypes.HANDLE(vh.handle))
         vh.handle = 0  # type: ignore[misc]
+
+
+def read_range(vh: VerifiedHandle, offset: int, count: int) -> bytes:
+    """Seek and read without reopening a path or loading earlier chunks."""
+    if vh.is_dir:
+        raise errors.PolicyError(errors.E_IS_A_DIRECTORY, "目标是目录")
+    if not _k32.SetFilePointerEx(vh.handle, offset, None, 0):
+        raise errors.ArgsError(errors.E_BAD_ARGS, "无法定位到指定字节")
+    buf, read = ctypes.create_string_buffer(count), wintypes.DWORD()
+    if not _k32.ReadFile(vh.handle, buf, count, ctypes.byref(read), None):
+        raise errors.ToolError(errors.E_INTERNAL, "分段读取失败")
+    return buf.raw[:read.value]
 
 
 def read_all_from_handle(vh: VerifiedHandle, *, max_bytes: int) -> bytes:
@@ -265,7 +280,7 @@ def read_all_from_handle(vh: VerifiedHandle, *, max_bytes: int) -> bytes:
             raise errors.ToolError(
                 errors.E_TOO_LARGE,
                 f"文件超过读取上限 {max_bytes} 字节",
-                hint="请使用 with_head_tail 或提高上限（受策略约束）",
+                hint="请用 ult_fs_read_chunk 分段读取文本或提高策略上限",
             )
         chunks.append(buf.raw[: read.value])
     return b"".join(chunks)

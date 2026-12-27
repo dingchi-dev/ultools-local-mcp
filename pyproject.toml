@@ -4,27 +4,41 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ultools"
-version = "0.1.0"
-description = "Universal Local AI Tools - 本机通用工具服务（MCP stdio，7 个只读/新建工具）"
+dynamic = ["version"]
+description = "Universal Local AI Tools - 本机通用工具服务（MCP stdio，12 个文件与文档工具）"
 requires-python = ">=3.11"
 dependencies = [
     "mcp==2.3.0",
     "pyyaml==6.0.3",
+    "pywin32==312; sys_platform == 'win32'",
+    "openpyxl==3.1.5",
+    "python-docx==1.2.0",
+    "python-pptx==1.0.2",
+    "pypdf==7.4.2",
 ]
 
 [project.optional-dependencies]
 # 固定版本，不使用浮动范围
-dev = ["pytest==9.2.0"]
+dev = ["pytest==9.2.0", "pytest-cov==7.1.0"]
 
 [project.scripts]
 ultools = "ultools.cli:main"
+ultools-mcp = "ultools.mcp_server:main"
+
+[project.gui-scripts]
+ultools-desktop = "ultools.desktop:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "ultools.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-ultools = ["py.typed"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.coverage.run]
+patch = ["subprocess"]
+source = ["ultools"]
+relative_files = true

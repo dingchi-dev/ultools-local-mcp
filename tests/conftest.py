@@ -19,7 +19,7 @@ SRC = PROJECT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-# 触发 7 个工具注册（与 mcp_server / cli 的启动路径保持一致）
+# 触发 12 个工具注册（与 mcp_server / cli 的启动路径保持一致）
 import ultools.tools  # noqa: E402,F401
 
 SANDBOX_ROOT = PROJECT / "runtime" / "test_sandbox"

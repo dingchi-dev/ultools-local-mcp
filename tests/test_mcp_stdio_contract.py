@@ -1,4 +1,4 @@
-"""MCP stdio 协议一致性测试（C 组 7 项）。
+"""MCP stdio 协议一致性测试（C 组 8 项）。
 
 设计要点（与 V5.1 一致）：
   - 真子进程 + 真 JSON-RPC 往返，不用 mock
@@ -24,7 +24,7 @@ import pytest
 PROJECT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 CWD = str(PROJECT)
-ENV = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(PROJECT / "src")}
+ENV = {**os.environ, "ULTOOLS_CONFIG": str(PROJECT / "config" / "policy.yaml"), "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(PROJECT / "src")}
 
 EXPECTED_TOOLS = {
     "ult_health",
@@ -34,6 +34,7 @@ EXPECTED_TOOLS = {
     "ult_fs_write_text_new",
     "ult_office_excel_read",
     "ult_office_word_read",
+    "ult_fs_search", "ult_fs_tree", "ult_fs_read_chunk", "ult_pdf_read", "ult_office_pptx_read",
 }
 
 INIT_PARAMS = {
@@ -182,16 +183,16 @@ def _call(name: str, args: dict) -> dict:
 
 
 # ===========================================================================
-# C1 (M1)  tools/list 返回 7 个工具
+# C1 (M1)  tools/list 返回 12 个工具
 # ===========================================================================
-def test_C1_tools_list_has_seven_tools():
+def test_C1_tools_list_has_twelve_tools():
     with McpSession() as s:
         s.request("initialize", INIT_PARAMS)
         s.notify("notifications/initialized")
         resp = s.request("tools/list", {})
     tools = resp["result"]["tools"]
     names = {t["name"] for t in tools}
-    assert len(tools) == 7, f"期望 7 个工具，实际 {len(tools)}: {sorted(names)}"
+    assert len(tools) == 12, f"期望 12 个工具，实际 {len(tools)}: {sorted(names)}"
     assert names == EXPECTED_TOOLS, f"工具集合不符: 多 {names - EXPECTED_TOOLS}, 少 {EXPECTED_TOOLS - names}"
     for t in tools:
         assert t.get("description"), f"工具 {t['name']} 缺少描述"
@@ -312,3 +313,29 @@ def test_C7_clean_server_passes_check():
     out, _ = p.communicate(_init_payload(), timeout=60)
     frames = assert_pure_protocol(out)
     assert len(frames) >= 2, f"协议帧过少: {len(frames)}"
+
+
+def test_C8_mcp_allowed_round_trip_with_one_tool_disabled(tmp_path):
+    import yaml
+
+    root = tmp_path / "课程文件"
+    root.mkdir()
+    file = root / "复习.txt"
+    file.write_bytes("高数学习笔记".encode("utf8"))
+    config = tmp_path / "policy.yaml"
+    config.write_text(yaml.safe_dump({
+        "allowlist": [str(root)], "disabled_tools": ["ult_fs_write_text_new"],
+    }), encoding="utf8")
+    with McpSession(env_extra={"ULTOOLS_CONFIG": str(config)}) as s:
+        s.request("initialize", INIT_PARAMS)
+        s.notify("notifications/initialized")
+        tools = s.request("tools/list", {})["result"]["tools"]
+        assert {t["name"] for t in tools} == EXPECTED_TOOLS - {"ult_fs_write_text_new"}
+        for name, args, key, expected in [
+            ("ult_fs_search", {"path": str(root), "extension": "txt"}, "count", 1),
+            ("ult_fs_tree", {"path": str(root)}, "count", 1),
+            ("ult_fs_read_chunk", {"path": str(file), "max_bytes": 7}, "content", "高数"),
+        ]:
+            payload = _tool_payload(s.request("tools/call", _call(name, args)))
+            assert payload["ok"], payload
+            assert payload["data"][key] == expected

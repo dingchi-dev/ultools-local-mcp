@@ -113,7 +113,7 @@ class AuditLog:
             # 用 os.listdir 而非 Path.glob：后者内部走 os.scandir，
             # 会被测试里对 os.scandir 的 monkeypatch 干扰。
             for name in os.listdir(self.dir):
-                if not (name.startswith("audit-") and ".jsonl" in name):
+                if not re.fullmatch(r"audit-\d{4}-\d\d-\d\d(?:-\d{6})?\.jsonl", name):
                     continue
                 f = self.dir / name
                 try:

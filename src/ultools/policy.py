@@ -39,7 +39,7 @@ def _norm(p: str | os.PathLike[str]) -> str:
 
 def _is_under(child: str, parent: str) -> bool:
     c, p = _norm(child), _norm(parent)
-    return c == p or c.startswith(p + os.sep)
+    return c == p or c.startswith(os.path.join(p, ""))
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +54,11 @@ class Limits:
     max_excel_cols: int = 200
     max_word_chars: int = 200_000
     max_word_tables: int = 50
+    max_document_bytes: int = 20 * 1024 * 1024
+    max_document_chars: int = 100_000
+    max_pages: int = 50
+    max_scan_entries: int = 5000
+    max_depth: int = 8
     tool_timeout_seconds: int = 30
     calls_per_minute: int = 60
 
@@ -103,6 +108,12 @@ class Policy:
     sensitive_enabled: bool = True
     limits: Limits = field(default_factory=Limits)
 
+    disabled_tools: frozenset[str] = frozenset()
+    config_status: str = "loaded"
+    config_error: str | None = None
+    audit_bytes: int = 10 * 1024 * 1024
+    audit_days: int = 30
+
     def __post_init__(self) -> None:
         merged: list[str] = []
         seen: set[str] = set()
@@ -138,8 +149,8 @@ class Policy:
             if _is_under(p, d):
                 raise errors.PolicyError(
                     errors.E_PATH_DENIED,
-                    "该路径被永久禁止访问",
-                    hint="此限制不受配置影响",
+                    "路径在禁止访问的目录内",
+                    hint="禁止目录优先于允许目录",
                 )
 
     def rel_parts(self, p: str) -> tuple[str, ...]:
@@ -149,15 +160,15 @@ class Policy:
             an = _norm(a)
             if n == an:
                 return ()
-            if n.startswith(an + os.sep):
-                return tuple(n[len(an) + 1 :].split(os.sep))
+            if n.startswith(os.path.join(an, "")):
+                return tuple(n[len(os.path.join(an, "")) :].split(os.sep))
         return tuple(n.split(os.sep))
 
     # ---------------------------------------------------------------- 入口
     def check_access(self, user_path: str, *, mode: str, tool: str) -> Path:
         """完整前置检查：路径形态 -> 实路径 -> 黑名单 -> 白名单 -> 敏感名。
 
-        顺序说明：**黑名单优先**。这样 `E:\\文章` 这类明确禁止的路径返回
+        顺序说明：**黑名单优先**。明确禁止的路径返回
         E_PATH_DENIED（更具体、可审计），而不是笼统的 E_PATH_OUTSIDE_ALLOWLIST。
         """
         winfs.reject_illegal_path_form(user_path)
@@ -177,6 +188,11 @@ class Policy:
                     hint="敏感规则不可通过参数绕过",
                 )
         return Path(real)
+
+    def hide_entry(self, parent: str, parts: Sequence[str]) -> bool:
+        """在返回目录名称前同时过滤敏感名和禁用目录。"""
+        child = os.path.join(parent, parts[-1])
+        return self.is_sensitive_segments(parts) or any(_is_under(child, d) for d in self.denylist)
 
     def verify_real_path(self, real_path: str) -> None:
         """交给 winfs 的回调：对**句柄返回的权威路径**做同样检查。"""
@@ -198,46 +214,66 @@ class Policy:
 
 
 # ---------------------------------------------------------------------------
-# YAML 加载（**需要 PyYAML**）
-# ---------------------------------------------------------------------------
-def load_policy_yaml(path: str | os.PathLike[str]) -> Policy:
-    """从 policy.yaml 构造 Policy。
 
-    ⚠️ 依赖 PyYAML。未安装时抛 PolicyError(E_DEPENDENCY_MISSING)，
-       不会回退到"静默使用默认策略"（避免配置失效而无人察觉）。
-    """
-    try:
-        import yaml  # type: ignore[import-not-found]
-    except ImportError as exc:  # pragma: no cover - 依赖安装前必然走这里
-        raise errors.PolicyError(
-            errors.E_DEPENDENCY_MISSING,
-            "加载 YAML 配置需要 PyYAML，当前环境未安装",
-            hint="请安装 pyyaml==6.0.3 后重试",
-        ) from exc
+def _paths(items: list, *, deny: bool = False) -> tuple[str, ...]:
+    if not isinstance(items, list):
+        raise ValueError("目录需要使用 YAML 列表")
+    result = []
+    for item in items:
+        path = item.get("path") if deny and isinstance(item, dict) else item
+        if not isinstance(path, str) or not re.match(r"^[a-zA-Z]:[\\/]", path):
+            raise ValueError("请使用本机绝对目录路径")
+        winfs.reject_illegal_path_form(path)
+        result.append(os.path.normpath(path))
+    return tuple(result)
 
-    with open(path, "r", encoding="utf-8") as fh:
-        cfg = yaml.safe_load(fh) or {}
 
-    allow = tuple(cfg.get("allowlist") or DEFAULT_ALLOW)
-    deny = tuple(
-        (item["path"] if isinstance(item, dict) else str(item))
-        for item in (cfg.get("denylist") or [])
-    )
+def policy_from_dict(cfg: dict) -> Policy:
+    """一次性验证完整配置，避免部分字段错误时启用不完整的策略。"""
+    from . import registry
 
-    sens = cfg.get("sensitive") or {}
-    patterns = (
-        tuple(re.compile(p) for p in sens.get("patterns", []))
-        if sens.get("patterns")
-        else _default_sensitive_patterns()
-    )
-
-    lim_cfg = cfg.get("limits") or {}
-    limits = Limits(**{k: v for k, v in lim_cfg.items() if k in Limits.__dataclass_fields__})
-
+    if not isinstance(cfg, dict) or cfg.get("version", 1) != 1:
+        raise ValueError("不支持的策略格式或版本")
+    if set(cfg) - {"version", "allowlist", "denylist", "disabled_tools", "sensitive", "limits", "audit"}:
+        raise ValueError("策略存在未知字段")
+    sens = cfg.get("sensitive", {})
+    limits = cfg.get("limits", {})
+    audit = cfg.get("audit", {})
+    if not all(isinstance(group, dict) for group in (limits, audit, sens)):
+        raise ValueError("limits / audit / sensitive 必须为对象")
+    if set(limits) - Limits.__dataclass_fields__.keys():
+        raise ValueError("存在未知限额")
+    if any(type(x) is not int or x <= 0 for x in limits.values()):
+        raise ValueError("所有限额必须为正整数")
+    if not isinstance(sens.get("enabled", True), bool) or set(sens) - {"enabled", "patterns"}:
+        raise ValueError("请检查敏感名设置")
+    patterns = sens.get("patterns", [])
+    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+        raise ValueError("敏感名规则必须是字符串列表")
+    disabled = cfg.get("disabled_tools", [])
+    if not isinstance(disabled, list) or any(t == "ult_health" or t not in registry.names() for t in disabled):
+        raise ValueError("只能禁用已注册的业务工具，不能关闭自检")
+    # 兼容 v1 默认配置。日志目录和正文过滤不允许被策略更改。
+    if set(audit) - {"dir", "rotate_daily", "never_record_args", "max_file_bytes", "keep_days"}:
+        raise ValueError("存在未知审计字段")
+    if (audit.get("dir", "logs") != "logs" or audit.get("rotate_daily", True) is not True
+            or audit.get("never_record_args", ["content"]) != ["content"]):
+        raise ValueError("仅支持修改审计大小和保留天数")
+    size, days = audit.get("max_file_bytes", 10485760), audit.get("keep_days", 30)
+    if type(size) is not int or size < 1 or type(days) is not int or days < 0:
+        raise ValueError("审计文件大小必须为正整数，保留天数必须为非负整数")
     return Policy(
-        allowlist=allow,
-        denylist=deny,
-        sensitive_patterns=patterns,
-        sensitive_enabled=bool(sens.get("enabled", True)),
-        limits=limits,
+        allowlist=_paths(cfg.get("allowlist", [])), denylist=_paths(cfg.get("denylist", []), deny=True),
+        sensitive_patterns=tuple(re.compile(x) for x in patterns) or _default_sensitive_patterns(),
+        sensitive_enabled=sens.get("enabled", True), limits=Limits(**limits),
+        disabled_tools=frozenset(disabled), audit_bytes=size, audit_days=days,
     )
+
+
+def load_policy_yaml(path: str | os.PathLike[str]) -> Policy:
+    from .runtime import read_config
+
+    try:
+        return policy_from_dict(read_config(Path(path)))
+    except ValueError as exc:
+        raise errors.PolicyError(errors.E_CONFIG, str(exc)) from exc

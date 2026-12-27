@@ -12,6 +12,9 @@ version: 1
 # ---------------------------------------------------------------------------
 allowlist: []
 
+# 可列出要禁用的工具，例如 [ult_fs_write_text_new]，保留健康检查。
+disabled_tools: []
+
 # ---------------------------------------------------------------------------
 # 黑名单：命中即拒绝（优先于白名单，即使嵌套在白名单内部）。示例：
 #   denylist:
@@ -72,16 +75,18 @@ limits:
   max_excel_cols: 200
   max_word_chars: 200000
   max_word_tables: 50
-  tool_timeout_seconds: 30
+  max_document_bytes: 20971520    # 原始文档 20 MiB
+  max_document_chars: 100000       # 单次 PDF、PPTX 文本或 Excel 输出字符上限
+  max_pages: 50
+  max_scan_entries: 5000
+  max_depth: 8
+  tool_timeout_seconds: 30         # 长循环的协作式超时，不中止系统调用
   calls_per_minute: 60
 
 # ---------------------------------------------------------------------------
 # 日志
 # ---------------------------------------------------------------------------
 audit:
-  dir: "logs"
-  rotate_daily: true
   max_file_bytes: 10485760         # 10 MB
   keep_days: 30
-  # 绝对不记录的字段（即便调用方传入）
-  never_record_args: ["content"]
+  # 审计日志按天分文件，固定不记录参数正文。
