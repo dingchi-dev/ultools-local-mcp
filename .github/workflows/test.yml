@@ -25,6 +25,8 @@ jobs:
         run: ./install.ps1 -Dev
       - name: Smoke test in isolated workspace
         run: ./.venv/Scripts/python.exe -m ultools demo
+      - name: Exercise all 12 tools on synthetic course files
+        run: ./.venv/Scripts/python.exe examples/check_classroom.py
       - name: Run tests including stdio
         run: ./.venv/Scripts/python.exe -m pytest -q --cov=ultools --cov-report=term --cov-report=xml
       - name: Upload coverage
