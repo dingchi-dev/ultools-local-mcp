@@ -1,137 +1,38 @@
-# TROUBLESHOOTING · 故障排查
+# Windows 排错清单
 
-## 一、错误码速查
-
-| 错误码 | 含义 | 怎么做 |
-|--------|------|--------|
-| `E_EXISTS` | 目标已存在 | 看 `error.suggested_path`，或换带日期的新文件名 |
-| `E_NOT_FOUND` | 路径或父目录不存在 | 检查拼写；**父目录必须先存在**（无 mkdir 工具）|
-| `E_PATH_OUTSIDE_ALLOWLIST` | 超出 `D:\workspace` | 把文件移进工作区 |
-| `E_PATH_DENIED` | 命中黑名单（`D:\private`）| **不允许绕过** |
-| `E_SENSITIVE_DENIED` | 命中敏感名 | 改名或换文件 |
-| `E_TOO_LARGE` | 超体积上限 | 读上限 5 MB，写上限 1 MB |
-| `E_NOT_TEXT` | 不是文本文件 | 二进制文件无法用 `read_text` |
-| `E_IS_A_DIRECTORY` | 目标是目录 | 路径要写到文件名 |
-| `E_RATE_LIMIT` | 超过 60 次/分钟 | 等一分钟 |
-| `E_PATH_REPARSE_DETECTED` | 遇到符号链接 / junction | 用真实路径 |
-| `E_PATH_HARDLINK_DENIED` | 硬链接 | 用原始文件 |
-| `E_PATH_UNVERIFIABLE` | 无法验证路径（fail-closed）| 罕见；检查卷状态 |
-| `E_BAD_ARGS` | 参数不合法 | 检查字段名，工具不接受额外字段 |
-| `E_INTERNAL` | 内部错误 | 看 `logs\ultools-mcp.log` |
-
----
-
-## 二、常见症状
-
-### 症状 1：DSH 完全调不到工具
+先在项目根目录打开 PowerShell，执行以下诊断。不要把包含个人路径的完整输出直接贴到公开问题中。
 
 ```powershell
-# ① 先确认 profile 存在且配置正确
-dsh --profile ultools --dump-config | Select-String "ultools-mcp"
-
-# ② 直接测服务端能不能起来
-$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
-D:\workspace\venv\Scripts\python.exe -m ultools health
+$py = (Resolve-Path .\.venv\Scripts\python.exe).Path
+& $py -m pip check
+& $py -m ultools health --json
+& $py examples\check_classroom.py
 ```
 
-失败时常见原因：
-- `PYTHONPATH` 没设 → `ModuleNotFoundError: ultools`
-- venv 路径变了
-- `@local/ultools-mcp` junction 断了
+| 现象 | 处理 |
+|---|---|
+| 找不到 `.venv` 或 Python | 安装带 Tcl/Tk 的 Windows Python 3.12 并加入 PATH，双击 `start.cmd`。也可以执行 `.\install.ps1 -Python 'C:\Python312\python.exe'` 并换成你的实际路径 |
+| PowerShell 阻止运行脚本 | 先查看脚本内容及组织策略。可以用下一节的逐条安装方式，无需更改系统策略 |
+| `ready` 为 false | 看 `policy.status`、`workspace.exists` 和 `missing`。空允许列表是初次安装的默认状态 |
+| `E_CONFIG` | 检查 `ULTOOLS_CONFIG`、本机 YAML 及目录格式。用绝对路径，保留模板的字段名。保存后重启 |
+| `E_PATH_OUTSIDE_ALLOWLIST` | 将专门的练习文件夹加入允许列表，业务路径传绝对路径 |
+| `E_PATH_DENIED` 或 `E_SENSITIVE_DENIED` | 不处理该文件。检查是否误放了私人或敏感资料 |
+| `E_PATH_REPARSE_DETECTED` 或 `E_PATH_HARDLINK_DENIED` | 使用有权读取的独立普通文件 |
+| `E_EXISTS` | 保留原文件，给新文件改名 |
+| `E_TOO_LARGE` 或 `E_TIMEOUT` | 对文本分段，文档缩小范围，目录减少层数 |
+| `E_NOT_TEXT` | 确认文件是纯文本，中文旧文件可试 `--encoding gbk` |
+| `E_BAD_ARGS` | 对相应命令运行 `--help`。搜索至少指定文件名关键词或扩展名 |
+| `E_TOOL_DISABLED` | 检查工具权限，重启 MCP 后重新发现工具 |
+| `E_RATE_LIMIT` | 暂停调用，等待当前一分钟窗口内的请求释放 |
+| 自检成功，AI 找不到工具 | 确认客户端支持 stdio，重新复制「接入客户端」中的完整路径并重启客户端。无需手工保持服务窗口 |
+| PDF 文本为空或 Excel 公式为空 | 扫描件需先 OCR。工作簿需要保存计算结果。工具本身不执行宏或公式 |
 
-### 症状 2：`dsh plugin add` 报 `ERR_PNPM_CMD_SHIM_READ_MANIFEST`
-
-这是 web profile 的历史遗留问题（`@local/ledger`、`@local/premiere-pro-mcp` 两条坏源）。
-
-**不影响 `ultools` profile**。若要在 web 里装插件才需要处理。
-
-### 症状 3：`ModuleNotFoundError: ultools`
+## 手工安装
 
 ```powershell
-$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -c requirements.lock -e .
+.\.venv\Scripts\python.exe -m ultools desktop
 ```
 
-MCP 配置里也要有 `env.PYTHONPATH`。
-
-### 症状 4：模型不调用工具，或者乱调
-
-```powershell
-# 确认工具确实暴露给了模型
-dsh --profile ultools --dump-config | Select-String "serverName"
-```
-
-如果 `serverName: ultools` 在，但模型不用 —— 直接在提示词里点名：
-
-```
-调用 ult_health 工具
-```
-
-### 症状 5：写文件总是 `E_EXISTS`
-
-- 用 `error.suggested_path` 里给的名字
-- 或者用带日期/时间的新文件名
-
-### 症状 6：`E_NOT_FOUND` 但文件明明有
-
-多半是**父目录不存在**：
-
-```powershell
-Test-Path (Split-Path "D:\workspace\newdir\a.txt")   # 应为 True
-```
-
-V1 **没有 mkdir 工具**，请先在资源管理器里建好目录。
-
-### 症状 7：日志文件太大
-
-已实现轮转：
-- `ultools-mcp.log`：10 MB 封顶，保留 5 个备份
-- 审计日志：超过 30 天自动清理
-
-手动清理：
-
-```powershell
-Remove-Item "D:\workspace\UniversalLocalTools\logs\*" -Force
-```
-
-### 症状 8：测试失败
-
-```powershell
-$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
-D:\workspace\venv\Scripts\python.exe -m pytest D:\workspace\UniversalLocalTools\tests -q
-```
-
-预期：`47 passed, 2 skipped`。
-2 项 skip 是环境限制（符号链接权限、8.3 短名），不是失败。
-
----
-
-## 三、诊断用命令
-
-```powershell
-# 环境自检
-$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
-D:\workspace\venv\Scripts\python.exe -m ultools health
-
-# 命令行直接调工具（绕过 AI）
-D:\workspace\venv\Scripts\python.exe -m ultools list "D:\workspace"
-D:\workspace\venv\Scripts\python.exe -m ultools read "D:\workspace\a.txt"
-D:\workspace\venv\Scripts\python.exe -m ultools excel "D:\workspace\t.xlsx"
-
-# 看最近的调用与错误
-Get-Content "D:\workspace\UniversalLocalTools\logs\ultools-mcp.log" -Tail 30
-Get-Content "D:\workspace\UniversalLocalTools\logs\audit-*.jsonl" -Tail 10
-
-# 看配置合成结果
-dsh --profile ultools --dump-config
-```
-
----
-
-## 四、极端情况：一切都坏了
-
-```powershell
-cd D:\workspace\UniversalLocalTools
-git checkout v1.0.0 -- .        # 回退代码
-```
-
-仍然不行 → 见 README 的「回滚」章节，可完整卸载后重装。
+切换 Python 大版本或移动了仓库位置时，请在新目录重新安装，并更新客户端配置。保留旧目录直到新环境验收通过。

@@ -1,4 +1,4 @@
-"""MCP stdio 协议一致性测试（C 组 7 项）。
+"""MCP stdio 协议一致性测试（C 组 8 项）。
 
 设计要点（与 V5.1 一致）：
   - 真子进程 + 真 JSON-RPC 往返，不用 mock
@@ -24,7 +24,7 @@ import pytest
 PROJECT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 CWD = str(PROJECT)
-ENV = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(PROJECT / "src")}
+ENV = {**os.environ, "ULTOOLS_CONFIG": str(PROJECT / "config" / "policy.yaml"), "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(PROJECT / "src")}
 
 EXPECTED_TOOLS = {
     "ult_health",
@@ -34,6 +34,7 @@ EXPECTED_TOOLS = {
     "ult_fs_write_text_new",
     "ult_office_excel_read",
     "ult_office_word_read",
+    "ult_fs_search", "ult_fs_tree", "ult_fs_read_chunk", "ult_pdf_read", "ult_office_pptx_read",
 }
 
 INIT_PARAMS = {
@@ -87,6 +88,7 @@ class McpSession:
             env={**ENV, **(env_extra or {})},
         )
         self._q: queue.Queue[bytes | None] = queue.Queue()
+        self.transcript = bytearray()
         self._id = 0
         self._t = threading.Thread(target=self._pump, daemon=True)
         self._t.start()
@@ -97,6 +99,7 @@ class McpSession:
                 line = self.p.stdout.readline()
                 if not line:
                     break
+                self.transcript.extend(line)
                 self._q.put(line)
         except Exception:  # noqa: BLE001
             pass
@@ -144,6 +147,8 @@ class McpSession:
         except subprocess.TimeoutExpired:
             self.p.kill()
             self.p.wait(timeout=5)
+        self._t.join(timeout=5)
+        assert not self._t.is_alive(), "服务退出后仍未读完 stdout"
 
     def __enter__(self) -> "McpSession":
         return self
@@ -182,16 +187,16 @@ def _call(name: str, args: dict) -> dict:
 
 
 # ===========================================================================
-# C1 (M1)  tools/list 返回 7 个工具
+# C1 (M1)  tools/list 返回 12 个工具
 # ===========================================================================
-def test_C1_tools_list_has_seven_tools():
+def test_C1_tools_list_has_twelve_tools():
     with McpSession() as s:
         s.request("initialize", INIT_PARAMS)
         s.notify("notifications/initialized")
         resp = s.request("tools/list", {})
     tools = resp["result"]["tools"]
     names = {t["name"] for t in tools}
-    assert len(tools) == 7, f"期望 7 个工具，实际 {len(tools)}: {sorted(names)}"
+    assert len(tools) == 12, f"期望 12 个工具，实际 {len(tools)}: {sorted(names)}"
     assert names == EXPECTED_TOOLS, f"工具集合不符: 多 {names - EXPECTED_TOOLS}, 少 {EXPECTED_TOOLS - names}"
     for t in tools:
         assert t.get("description"), f"工具 {t['name']} 缺少描述"
@@ -304,11 +309,40 @@ def test_C6_pollution_is_detected(tmp_path):
 # C7 (M6)  对照组：正常启动时检测器必须通过
 # ===========================================================================
 def test_C7_clean_server_passes_check():
-    p = subprocess.Popen(
-        [PY, "-m", "ultools.mcp_server"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=CWD, env=ENV,
-    )
-    out, _ = p.communicate(_init_payload(), timeout=60)
-    frames = assert_pure_protocol(out)
+    # communicate() 写完就关闭 stdin，服务可能在发回第二帧之前收到 EOF。
+    # 按客户端实际顺序等待两次响应，退出后再检查包括尾部在内的全部输出。
+    with McpSession() as s:
+        first = s.request("initialize", INIT_PARAMS)
+        s.notify("notifications/initialized")
+        second = s.request("tools/list")
+    assert s.p.returncode == 0
+    frames = assert_pure_protocol(bytes(s.transcript))
     assert len(frames) >= 2, f"协议帧过少: {len(frames)}"
+    assert first in frames and first["result"]["serverInfo"]["name"] == "ultools"
+    assert second in frames and {t["name"] for t in second["result"]["tools"]} == EXPECTED_TOOLS
+
+
+def test_C8_mcp_allowed_round_trip_with_one_tool_disabled(tmp_path):
+    import yaml
+
+    root = tmp_path / "课程文件"
+    root.mkdir()
+    file = root / "复习.txt"
+    file.write_bytes("高数学习笔记".encode("utf8"))
+    config = tmp_path / "policy.yaml"
+    config.write_text(yaml.safe_dump({
+        "allowlist": [str(root)], "disabled_tools": ["ult_fs_write_text_new"],
+    }), encoding="utf8")
+    with McpSession(env_extra={"ULTOOLS_CONFIG": str(config)}) as s:
+        s.request("initialize", INIT_PARAMS)
+        s.notify("notifications/initialized")
+        tools = s.request("tools/list", {})["result"]["tools"]
+        assert {t["name"] for t in tools} == EXPECTED_TOOLS - {"ult_fs_write_text_new"}
+        for name, args, key, expected in [
+            ("ult_fs_search", {"path": str(root), "extension": "txt"}, "count", 1),
+            ("ult_fs_tree", {"path": str(root)}, "count", 1),
+            ("ult_fs_read_chunk", {"path": str(file), "max_bytes": 7}, "content", "高数"),
+        ]:
+            payload = _tool_payload(s.request("tools/call", _call(name, args)))
+            assert payload["ok"], payload
+            assert payload["data"][key] == expected

@@ -29,6 +29,10 @@ class Ctx:
     client: str = "unknown"
     started: float = field(default_factory=time.monotonic)
 
+    def checkpoint(self) -> None:
+        if time.monotonic() - self.started >= self.policy.limits.tool_timeout_seconds:
+            raise errors.ToolError(errors.E_TIMEOUT, "超过策略处理时限，请缩小范围")
+
 
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
@@ -171,6 +175,7 @@ def validate_args(schema: dict[str, Any], args: Any, *, where: str = "arguments"
 def call(name: str, args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     """执行一次工具调用：限流 -> 校验 -> 执行 -> 审计。异常统一转为结构化失败。"""
     t0 = time.monotonic()
+    ctx.started = t0
     spec = get(name)
 
     # 限流（在工具查找之后，便于未知工具返回 E_NOT_FOUND 而非 E_RATE_LIMIT）
@@ -200,7 +205,19 @@ def call(name: str, args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         return resp
 
     try:
+        if name != "ult_health":
+            if ctx.policy.config_status != "loaded":
+                raise errors.ToolError(errors.E_CONFIG, ctx.policy.config_error or "策略未加载")
+            if name in ctx.policy.disabled_tools:
+                raise errors.ToolError(errors.E_TOOL_DISABLED, "该工具已在策略中关闭")
         norm_args = validate_args(spec.input_schema, args)
+        lim = ctx.policy.limits
+        if name == "ult_fs_list":
+            norm_args["max_entries"] = min(args.get("max_entries", lim.default_list_entries),
+                                          lim.max_list_entries, 1000)
+        if name == "ult_fs_read_text":
+            norm_args["max_bytes"] = min(args.get("max_bytes", lim.default_read_bytes),
+                                        lim.max_read_bytes, 5242880)
         data = spec.handler(norm_args, ctx)
         dur = int((time.monotonic() - t0) * 1000)
         ctx.audit.tool_call(
@@ -222,7 +239,7 @@ def call(name: str, args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         dur = int((time.monotonic() - t0) * 1000)
         ctx.audit.write({
             "call_id": ctx.call_id, "tool": spec.name, "level": "error",
-            "exception": type(exc).__name__, "message": str(exc),
+            "exception": type(exc).__name__,
         })
         return schemas.fail(
             errors.ToolError(errors.E_INTERNAL, "内部错误，详见日志"),

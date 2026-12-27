@@ -19,13 +19,12 @@ import logging
 import logging.handlers
 import os
 import sys
-from pathlib import Path
 from typing import Any
 
-from . import __version__, audit, errors, policy, registry, schemas
-import ultools.tools  # noqa: F401  触发 7 个工具注册
+from . import __version__, errors, policy, registry, runtime, schemas
+import ultools.tools  # noqa: F401  触发 12 个工具注册
 
-_LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
+_LOG_DIR = runtime.log_dir()
 _LOGGER = logging.getLogger("ultools.mcp")
 
 _ERRORS_WITH_HINT = {
@@ -67,21 +66,10 @@ def _configure_logging() -> None:
     )
 
 
-def _load_policy() -> policy.Policy:
-    cfg = Path(__file__).resolve().parents[2] / "config" / "policy.yaml"
-    if cfg.exists():
-        try:
-            return policy.load_policy_yaml(cfg)
-        except errors.ToolError as exc:
-            _LOGGER.warning("配置加载失败，回退默认策略: %s", exc.code)
-    return policy.Policy()
-
-
 def _make_ctx() -> registry.Ctx:
-    audit_dir = Path(__file__).resolve().parents[2] / "logs"
     return registry.Ctx(
         policy=_POLICY,
-        audit=audit.AuditLog(audit_dir),
+        audit=runtime.audit_log(_POLICY),
         call_id=schemas.new_call_id(),
         client="mcp-stdio",
     )
@@ -115,7 +103,7 @@ def build_server() -> Any:
         title="Universal Local AI Tools",
         version=__version__,
         instructions=(
-            "本机通用文件工具箱。仅允许访问 E:\\AI_Workspace；E:\\文章 永久禁止。"
+            "本机通用文件工具箱。只访问本机配置允许的目录。拒绝目录优先。"
             "所有工具返回统一信封 {ok, data|error, meta}。"
             "读取类工具的内容会返回给 AI 客户端，可能被发送至云端模型服务商。"
             "\n\n"
@@ -127,7 +115,7 @@ def build_server() -> Any:
             "需要确认时用 ult_fs_read_text 读回校验。\n"
             "4) 保存结果时若返回 E_EXISTS，说明同名文件已存在；本工具**不会覆盖**，"
             "请改用 error.suggested_path 或换一个带日期的新文件名重新创建。\n"
-            "5) 遇到 E_PATH_OUTSIDE_ALLOWLIST：说明路径不在 E:\\AI_Workspace 内，"
+            "5) 遇到 E_PATH_OUTSIDE_ALLOWLIST：说明路径不在已允许的目录内，"
             "**不要反复重试同一路径**，请告知用户把文件放到工作区内。\n"
             "\n"
             "【注意】\n"
@@ -155,8 +143,11 @@ def build_server() -> Any:
             "命中敏感规则的条目会被过滤，只返回 filtered_count，不返回其名称。"
         ),
     )
-    def ult_fs_list(path: str, max_entries: int = 200) -> dict[str, Any]:
-        return _invoke("ult_fs_list", {"path": path, "max_entries": max_entries})
+    def ult_fs_list(path: str, max_entries: int | None = None) -> dict[str, Any]:
+        args = {"path": path}
+        if max_entries is not None:
+            args["max_entries"] = max_entries
+        return _invoke("ult_fs_list", args)
 
     @server.tool(
         name="ult_fs_stat",
@@ -177,7 +168,7 @@ def build_server() -> Any:
     )
     def ult_fs_read_text(
         path: str,
-        max_bytes: int = 1048576,
+        max_bytes: int | None = None,
         encoding: str = "auto",
         with_head_tail: bool = False,
     ) -> dict[str, Any]:
@@ -185,7 +176,7 @@ def build_server() -> Any:
             "ult_fs_read_text",
             {
                 "path": path,
-                "max_bytes": max_bytes,
+                **({"max_bytes": max_bytes} if max_bytes is not None else {}),
                 "encoding": encoding,
                 "with_head_tail": with_head_tail,
             },
@@ -252,6 +243,32 @@ def build_server() -> Any:
             },
         )
 
+    @server.tool(description=registry.get("ult_fs_search").description)
+    def ult_fs_search(path: str, query: str = "", extension: str = "", max_depth: int = 3,
+                      max_entries: int = 200) -> dict[str, Any]:
+        return _invoke("ult_fs_search", locals())
+
+    @server.tool(description=registry.get("ult_fs_tree").description)
+    def ult_fs_tree(path: str, max_depth: int = 3, max_entries: int = 200) -> dict[str, Any]:
+        return _invoke("ult_fs_tree", locals())
+
+    @server.tool(description=registry.get("ult_fs_read_chunk").description)
+    def ult_fs_read_chunk(path: str, offset: int = 0, max_bytes: int = 65536,
+                          encoding: str = "utf-8") -> dict[str, Any]:
+        return _invoke("ult_fs_read_chunk", locals())
+
+    @server.tool(description=registry.get("ult_pdf_read").description)
+    def ult_pdf_read(path: str, start_page: int = 1, max_pages: int = 10,
+                     max_chars: int = 50000) -> dict[str, Any]:
+        return _invoke("ult_pdf_read", locals())
+
+    @server.tool(description=registry.get("ult_office_pptx_read").description)
+    def ult_office_pptx_read(path: str, start_page: int = 1, max_pages: int = 10,
+                             max_chars: int = 50000) -> dict[str, Any]:
+        return _invoke("ult_office_pptx_read", locals())
+
+    for name in _POLICY.disabled_tools:
+        server.remove_tool(name)
     return server
 
 
@@ -260,11 +277,11 @@ def main() -> int:
     _configure_logging()
     global _POLICY
     try:
-        _POLICY = _load_policy()
-        _LOGGER.info("策略已加载 allow=%s deny=%d", _POLICY.allowlist, len(_POLICY.denylist))
+        _POLICY = runtime.load_policy()
+        _LOGGER.info("策略状态 %s", _POLICY.config_status)
     except Exception:  # noqa: BLE001
         _LOGGER.exception("策略加载异常，使用默认策略")
-        _POLICY = policy.Policy()
+        _POLICY = policy.Policy(config_status="invalid")
 
     try:
         server = build_server()

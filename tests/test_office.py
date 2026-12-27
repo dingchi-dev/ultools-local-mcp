@@ -17,7 +17,7 @@ def _code(resp: dict) -> str:
 
 @pytest.fixture()
 def workbook(sandbox: Sandbox):
-    openpyxl = pytest.importorskip("openpyxl")
+    import openpyxl
     p = sandbox.allow_root / "scores.xlsx"
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -31,7 +31,7 @@ def workbook(sandbox: Sandbox):
 
 @pytest.fixture()
 def document(sandbox: Sandbox):
-    docx = pytest.importorskip("docx")
+    import docx
     p = sandbox.allow_root / "report.docx"
     d = docx.Document()
     d.add_heading("环境验证", level=1)

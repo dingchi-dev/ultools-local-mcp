@@ -26,8 +26,8 @@ def _rel(path_str: str, ctx: Ctx) -> str:
         an = os.path.normcase(os.path.abspath(a))
         if p == an:
             return "."
-        if p.startswith(an + os.sep):
-            return p[len(an) + 1 :].replace(os.sep, "/")
+        if p.startswith(os.path.join(an, "")):
+            return p[len(os.path.join(an, "")) :].replace(os.sep, "/")
     return "<outside>"
 
 
@@ -76,7 +76,7 @@ def fs_list(args: dict, ctx: Ctx) -> dict:
         entries, filtered, truncated = winfs.enumerate_dir(
             vh,
             rel_prefix=rel_prefix,
-            is_sensitive=ctx.policy.is_sensitive_rel,
+            is_sensitive=lambda parts: ctx.policy.hide_entry(vh.real_path, parts),
             max_entries=max_entries,
         )
     finally:
@@ -245,7 +245,10 @@ def fs_write_text_new(args: dict, ctx: Ctx) -> dict:
     content = args["content"]
     enc = args.get("encoding", "utf-8")
 
-    payload = content.encode(enc)
+    try:
+        payload = content.encode(enc)
+    except UnicodeEncodeError as exc:
+        raise errors.ArgsError(errors.E_BAD_ARGS, "所选编码无法表示输入字符") from exc
     if len(payload) > ctx.policy.limits.max_write_bytes:
         raise errors.ToolError(
             errors.E_TOO_LARGE,
@@ -287,7 +290,12 @@ def fs_write_text_new(args: dict, ctx: Ctx) -> dict:
             extra={"suggested_path": suggestion} if suggestion else None,
         ) from exc
     try:
-        os.write(fd, payload)
+        pending = memoryview(payload)
+        while pending:
+            count = os.write(fd, pending)
+            if count <= 0:
+                raise errors.ToolError(errors.E_INTERNAL, "写入中断，请检查新文件")
+            pending = pending[count:]
         os.fsync(fd)
         real_new = vh.real_path
         written = len(payload)

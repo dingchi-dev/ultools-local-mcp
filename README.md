@@ -1,188 +1,63 @@
-# Universal Local Tools
+# ULTools · 让 AI 只处理你选中的文件夹
 
-在 Windows 本机提供一套**通用文件工具**，通过 [MCP](https://modelcontextprotocol.io)（stdio）暴露给 AI 客户端。
-当前唯一实际支持的客户端是 **DeepSeek Harness（DSH）**。
+[![Windows CI](https://github.com/dingchi-dev/ultools-local-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/dingchi-dev/ultools-local-mcp/actions/workflows/test.yml)
+[English](README.en.md) · [中文实操](USER_GUIDE.md) · [桌面工作台](docs/desktop.md) · [安全说明](SECURITY.md) · [排错](TROUBLESHOOTING.md)
 
-**版本**：V1.0.0　**状态**：可用 · 可维护 · 可回退
+在 Windows 上给支持 MCP stdio 的 AI 客户端提供 12 个本地工具。可以查找课程资料、读取 Office 和 PDF、分段查看大文本，再把总结保存成一个新文件。新安装时允许目录为空。只想阅读时，可以关闭唯一的写入工具。
 
----
+![工作台示例，展示文件夹、工具权限、活动与客户端配置](docs/demo.gif)
 
-## 这套工具能做什么
+## 第一次用
 
-让 AI **直接读取你本机的文件**，不必每次手动上传：
+准备 Windows 10/11 和带 Tcl/Tk 的 64 位 Python。推荐 Python 3.12，命令行也支持 3.11。首次安装需联网，桌面工作台和命令行演示不需要模型账号。
 
-```
-你说：「分析 D:\workspace\scores.xlsx，把结论存成报告」
-AI 做：读 Excel → 分析 → 写新文件
-```
+1. 将仓库解压或克隆到可写的本机目录，双击 `start.cmd`。首次启动会调用 `install.ps1` 创建项目专属的 `.venv`。
+2. 在「文件夹」里只添加一个练习目录。到「工具权限」决定是否保留新建文本，再点「保存策略」。
+3. 回「工作台」启动本地连接自检。它短暂地启动一个服务，检查完就会关闭。
+4. 打开「接入客户端」，按目标客户端复制对应片段，合并到已有配置中并重启连接。客户端将按需启动服务。
 
-七个工具，**只读为主 + 单一写入动作**：
-
-| 工具 | 级别 | 用途 |
-|------|------|------|
-| `ult_health` | L0 | 环境自检（依赖、外部程序是否存在、策略状态）|
-| `ult_fs_list` | L0 | 列目录（不递归；敏感条目被过滤且不返回名称）|
-| `ult_fs_stat` | L0 | 文件元信息（大小、重解析点、硬链接数、文件 ID、可选 SHA256）|
-| `ult_fs_read_text` | L0 | 读纯文本（自动探测 utf-8 / gbk / utf-8-sig）|
-| `ult_fs_write_text_new` | **L1** | **新建**文本文件（`O_EXCL` 原子创建，**不覆盖**）|
-| `ult_office_excel_read` | L0 | 读 `.xlsx` → 表头 + 行（只读，不执行宏）|
-| `ult_office_word_read` | L0 | 读 `.docx` → 段落 + 表格（只读，不执行宏）|
-
----
-
-## 明确不支持（V1 范围外）
-
-| 操作 | 状态 |
-|------|------|
-| 编辑已有 Word / Excel | ❌ 只能读 |
-| 编辑 / 追加已有文本 | ❌ 只能新建 |
-| 删除 / 移动 / 重命名 | ❌ |
-| 覆盖已有文件 | ❌ 硬性拒绝（`O_EXCL`）|
-| 创建目录 | ❌ 父目录必须已存在 |
-| 执行 PowerShell / CMD / 外部程序 | ❌ 工具里没有这个能力 |
-| 读 PDF / PPTX | ❌ 库已装，未封装（后续版本）|
-| 文件搜索、分段续读 | ❌ 后续版本 |
-| HTTP / SSE 传输、ChatGPT/Claude/Codex 接入 | ❌ 暂不开发 |
-| 图形界面、自启动 | ❌ |
-
----
-
-## 安全边界
-
-| 项 | 规则 |
-|----|------|
-| 白名单 | 在 `config/policy.yaml` 的 `allowlist` 中配置；**不配置则拒绝一切访问**（默认拒绝）|
-| 黑名单 | 在 `denylist` 中配置，命中即拒绝（优先于白名单）；也可写进 `policy.py` 的 `HARDCODED_DENY` 作永久禁令 |
-| 敏感名 | `.env` / `*.pem` / `*.key` / `id_rsa` / 含「密码/身份证/银行卡」等 → 拒绝或过滤（覆盖每一级路径）|
-| 路径校验 | 打开句柄后用 `GetFinalPathNameByHandleW` 取权威路径再校验；`..`、UNC、设备路径、ADS、junction、符号链接、硬链接全部拦截 |
-| 最坏情况 | **只会多出一个文件，不会毁掉一个文件** |
-| 日志 | JSONL，不含文件正文、不含密钥、不含被过滤条目的名称 |
-
-> ⚠️ **数据外传提示**：读取类工具返回的内容会交给 AI 客户端，**可能被发送至云端模型服务商**。
-> 敏感文件请依靠上述规则拦截，或改用本地模型。
-
----
-
-## 快速开始
+也可以先在仓库根目录用 PowerShell 跑一次完整演示，无需开放真实文件夹。
 
 ```powershell
-cd D:\workspace
-dsh --profile ultools "调用 ult_health 检查环境"
+.\install.ps1
+.\.venv\Scripts\python.exe -m ultools demo
 ```
 
-日常使用见 [USER_GUIDE.md](USER_GUIDE.md)；出问题见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)；安全细节见 [SECURITY.md](SECURITY.md)。
+示例会在临时目录搜索成绩文件，读出 86 和 94，创建写有「平均分 90」的新文件，再尝试同名写入。看到 `E_EXISTS` 后仍能读回原结果就表示成功。这个例子里的平均分由本地 Python 计算。真实场景里的分析由你接入的 AI 客户端完成。
 
----
+## 工具速查
 
-## 目录结构
+| 日常用途 | 命令行 | MCP 工具名 |
+|---|---|---|
+| 检查依赖、策略与工作区 | `health` | `ult_health` |
+| 列出一层目录 | `list` | `ult_fs_list` |
+| 按目录层级查看结构 | `tree` | `ult_fs_tree` |
+| 按文件名或扩展名搜索 | `search` | `ult_fs_search` |
+| 查看大小和可选校验值 | `stat` | `ult_fs_stat` |
+| 完整读取文本 | `read` | `ult_fs_read_text` |
+| 按字节偏移续读 UTF-8、GBK | `chunk` | `ult_fs_read_chunk` |
+| 读工作簿或工作表 | `excel` | `ult_office_excel_read` |
+| 读段落、表格 | `word` | `ult_office_word_read` |
+| 提取 PDF 文字层 | `pdf` | `ult_pdf_read` |
+| 提取幻灯片文本和表格 | `pptx` | `ult_office_pptx_read` |
+| 独占新建文本，重名会拒绝 | `write` | `ult_fs_write_text_new` |
 
-```
-UniversalLocalTools/
-├─ config/policy.yaml        白名单/黑名单/敏感名/限额/审计
-├─ src/ultools/
-│  ├─ winfs.py               Windows 句柄级路径验证（ctypes）
-│  ├─ policy.py              路径与敏感名策略（唯一咽喉点）
-│  ├─ audit.py               JSONL 审计 + 脱敏 + 按天清理
-│  ├─ registry.py            工具注册 + 入参校验 + 限流
-│  ├─ errors.py / schemas.py
-│  ├─ mcp_server.py          MCP stdio 服务端
-│  ├─ cli.py / __main__.py   命令行入口
-│  └─ tools/{health,fs,office}.py
-├─ tests/                    49 项测试（A21 B13 C7 D5 E3）
-├─ logs/                     运行时生成（已 gitignore）
-└─ runtime/                  运行时生成（已 gitignore）
-```
+不提供覆盖、追加、删除、移动、执行命令或自动 OCR。读取的内容会传给客户端，使用云模型时可能离开本机。请用非敏感练习文件开始。详见[数据与权限边界](SECURITY.md)。
 
-配套：
-- `D:\workspace\dsh-ultools-bundle\` —— DSH 用的 MCP bundle
-- `D:\workspace\venv\` —— Python 3.12.10
-- `C:\Users\<用户名>\.dsh\profiles\ultools\` —— DSH 独立 profile
+## 工作原理
 
----
-
-## 测试
-
-```powershell
-$env:PYTHONPATH = "D:\workspace\UniversalLocalTools\src"
-D:\workspace\venv\Scripts\python.exe -m pytest D:\workspace\UniversalLocalTools\tests -q
-```
-
-当前：**47 passed / 2 skipped / 0 failed**
-
-2 项跳过是环境限制（无管理员权限创建符号链接、卷未启用 8.3 短名），**不是降级为标准**。
-
----
-
-## 依赖
-
-锁定在 `requirements.lock`。直接依赖：
-
-```
-mcp==2.3.0
-PyYAML==6.0.3
-pytest==9.2.0     # 仅开发
+```mermaid
+flowchart LR
+    A[AI 客户端] -->|stdio| B[MCP 服务]
+    B --> R[注册表与参数检查]
+    C[命令行] --> R
+    D[桌面工作台] --> P[本机策略]
+    P --> B
+    P --> C
+    R --> F[目录校验与 Windows 句柄]
+    F --> T[文本及文档解析]
+    R --> L[本地审计记录]
+    L --> D
 ```
 
-### 依赖升级流程
-
-```powershell
-# 1. 先 dry-run 看会改什么
-D:\workspace\venv\Scripts\python.exe -m pip install --dry-run <包>==<版本>
-
-# 2. 确认无升级/降级/替换后执行
-D:\workspace\venv\Scripts\python.exe -m pip install <包>==<版本>
-
-# 3. 跑全量测试
-# 4. 更新 requirements.lock（pip freeze）
-# 5. git commit
-```
-
-> ⚠️ 升级 `mcp` 前**务必确认 API 未变**（2.x 曾把 `FastMCP` 改名为 `MCPServer`）。
-
----
-
-## 回滚（5 分钟内可执行）
-
-### 回退代码到 V1.0.0
-
-```powershell
-cd D:\workspace\UniversalLocalTools
-git checkout v1.0.0 -- .
-git status
-```
-
-### 回退到某个提交
-
-```powershell
-git log --oneline          # 找到目标提交
-git checkout <commit> -- .
-```
-
-### 卸载 DSH 接入
-
-```powershell
-# 方式1：删掉整个 profile（不影响 web profile）
-Remove-Item "C:\Users\<用户名>\.dsh\profiles\ultools" -Recurse
-
-# 方式2：只停用 MCP，保留 profile
-notepad "C:\Users\<用户名>\.dsh\profiles\ultools\cordis.patch.yml"
-# 追加：
-#   - id: ultools-mcp
-#     disabled: true
-```
-
-### 彻底移除
-
-```powershell
-Remove-Item "D:\workspace\UniversalLocalTools" -Recurse
-Remove-Item "D:\workspace\dsh-ultools-bundle" -Recurse
-Remove-Item "C:\Users\<用户名>\.dsh\profiles\ultools" -Recurse
-```
-
-> `D:\workspace\venv` 可保留（其他项目可能也在用）。
-
----
-
-## 版本
-
-见 [CHANGELOG.md](CHANGELOG.md)。当前基线：`v1.0.0`。
+[安装与完整用例](USER_GUIDE.md) · [版本记录](CHANGELOG.md) · [贡献与测试](CONTRIBUTING.md) · [后续计划](docs/roadmap.md)

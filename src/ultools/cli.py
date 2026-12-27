@@ -1,14 +1,4 @@
-"""命令行入口：与 MCP 共用同一 registry，便于本地调试与人工操作。
-
-用法：
-    python -m ultools health
-    python -m ultools list  E:\\AI_Workspace
-    python -m ultools stat  E:\\AI_Workspace\\a.txt --hash
-    python -m ultools read  E:\\AI_Workspace\\a.txt
-    python -m ultools write E:\\AI_Workspace\\new.txt --content "hello"
-    python -m ultools excel E:\\AI_Workspace\\t.xlsx
-    python -m ultools word  E:\\AI_Workspace\\t.docx
-"""
+"""Command-line frontend to the same registry as the stdio server."""
 from __future__ import annotations
 
 import argparse
@@ -16,123 +6,123 @@ import json
 import sys
 from pathlib import Path
 
-from . import audit, errors, policy, registry, schemas
-import ultools.tools  # noqa: F401  触发注册
+from . import __version__, registry, runtime, schemas, tools  # noqa: F401
 
-
-def _load_policy() -> policy.Policy:
-    cfg = Path(__file__).resolve().parents[2] / "config" / "policy.yaml"
-    if cfg.exists():
-        try:
-            return policy.load_policy_yaml(cfg)
-        except errors.ToolError:
-            pass
-    return policy.Policy()
-
-
-def _ctx(pol: policy.Policy, client: str) -> registry.Ctx:
-    audit_dir = Path(__file__).resolve().parents[2] / "logs"
-    return registry.Ctx(
-        policy=pol,
-        audit=audit.AuditLog(audit_dir),
-        call_id=schemas.new_call_id(),
-        client=client,
-    )
+COMMANDS = {
+    "health": "ult_health", "list": "ult_fs_list", "tree": "ult_fs_tree",
+    "search": "ult_fs_search", "stat": "ult_fs_stat", "read": "ult_fs_read_text",
+    "chunk": "ult_fs_read_chunk", "write": "ult_fs_write_text_new",
+    "excel": "ult_office_excel_read", "word": "ult_office_word_read",
+    "pdf": "ult_pdf_read", "pptx": "ult_office_pptx_read",
+}
+_ALIASES = {"with_hash": "--hash", "with_head_tail": "--head-tail", "max_entries": "--max"}
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser("ultools", description="Universal Local AI Tools（本地工具箱）")
-    p.add_argument("--json", action="store_true", help="输出完整 JSON 信封")
-    sub = p.add_subparsers(dest="cmd", required=True)
-
-    def _sub(name: str, help_text: str) -> argparse.ArgumentParser:
-        sp = sub.add_parser(name, help=help_text)
-        # 允许 --json 也能写在子命令之后（默认 SUPPRESS 以免覆盖全局值）
-        sp.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
-        return sp
-
-    _sub("health", "环境健康检查")
-
-    a = _sub("list", "列出目录")
-    a.add_argument("path")
-    a.add_argument("--max", type=int, default=200, dest="max_entries")
-
-    a = _sub("stat", "文件信息")
-    a.add_argument("path")
-    a.add_argument("--hash", action="store_true", dest="with_hash")
-
-    a = _sub("read", "读取文本")
-    a.add_argument("path")
-    a.add_argument("--max-bytes", type=int, default=1048576)
-    a.add_argument("--encoding", default="auto")
-    a.add_argument("--head-tail", action="store_true", dest="with_head_tail")
-
-    a = _sub("write", "新建文本文件（不覆盖）")
-    a.add_argument("path")
-    a.add_argument("--content", required=True)
-    a.add_argument("--encoding", default="utf-8")
-
-    a = _sub("excel", "读取 Excel")
-    a.add_argument("path")
-    a.add_argument("--sheet", default=None)
-    a.add_argument("--max-rows", type=int, default=200)
-
-    a = _sub("word", "读取 Word")
-    a.add_argument("path")
-    a.add_argument("--max-chars", type=int, default=50000)
-
-    return p
+    parser = argparse.ArgumentParser("ultools", description="Windows 本地文件工具箱")
+    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("--json", action="store_true", help="输出包含状态与元数据的 JSON")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("desktop", help="启动本机管理界面")
+    sub.add_parser("demo", help="在一次性目录中体验搜索、读取与新建，不改动策略")
+    sub.add_parser("init", help="首次保存策略，默认不开放目录").add_argument("--workspace", type=Path)
+    client = sub.add_parser("client", help="输出 MCP 客户端配置片段")
+    client.add_argument("--format", choices=("json", "codex", "vscode"), default="json")
+    for command, name in COMMANDS.items():
+        spec = registry.get(name)
+        schema = spec.input_schema
+        p = sub.add_parser(command, help=spec.description.split("。")[0])
+        p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        for key, field in schema["properties"].items():
+            if key == "path":
+                p.add_argument("path", help="本机绝对路径")
+                continue
+            flags = ["--" + key.replace("_", "-")]
+            if key in _ALIASES:
+                flags.append(_ALIASES[key])
+            options = {"dest": key, "required": key in schema["required"], "default": argparse.SUPPRESS}
+            if field["type"] == "boolean":
+                options["action"] = argparse.BooleanOptionalAction
+            else:
+                options["type"] = int if field["type"] == "integer" else str
+                options["choices"] = field.get("enum")
+            p.add_argument(*flags, **options)
+    return parser
 
 
-def _dispatch(args: argparse.Namespace) -> tuple[str, dict]:
-    if args.cmd == "health":
-        return "ult_health", {}
-    if args.cmd == "list":
-        return "ult_fs_list", {"path": args.path, "max_entries": args.max_entries}
-    if args.cmd == "stat":
-        return "ult_fs_stat", {"path": args.path, "with_hash": args.with_hash}
-    if args.cmd == "read":
-        return "ult_fs_read_text", {
-            "path": args.path,
-            "max_bytes": args.max_bytes,
-            "encoding": args.encoding,
-            "with_head_tail": args.with_head_tail,
-        }
-    if args.cmd == "write":
-        return "ult_fs_write_text_new", {
-            "path": args.path,
-            "content": args.content,
-            "encoding": args.encoding,
-        }
-    if args.cmd == "excel":
-        d: dict = {"path": args.path, "max_rows": args.max_rows}
-        if args.sheet:
-            d["sheet"] = args.sheet
-        return "ult_office_excel_read", d
-    if args.cmd == "word":
-        return "ult_office_word_read", {"path": args.path, "max_chars": args.max_chars}
-    raise SystemExit(f"未知命令: {args.cmd}")
+def _init(workspace: Path | None) -> int:
+    target = runtime.config_path()
+    if target.exists():
+        print("已存在策略，请在管理界面中修改。", target, file=sys.stderr)
+        return 1
+    if workspace is not None and not workspace.is_dir():
+        print("请指定已存在的工作目录", file=sys.stderr)
+        return 1
+    cfg = {"version": 1, "allowlist": [str(workspace.resolve())] if workspace else [], "denylist": []}
+    print(runtime.save_config(cfg))
+    return 0
+
+
+def _demo() -> int:
+    from tempfile import TemporaryDirectory
+
+    from .audit import AuditLog
+    from .policy import Policy
+
+    with TemporaryDirectory(prefix="ultools-demo-") as tmp:
+        directory = Path(tmp) / "sample"
+        directory.mkdir()
+        source = directory / "scores.txt"
+        source.write_text("小林 86\n小陈 94\n", encoding="utf8")
+        policy = Policy(allowlist=(str(directory),))
+
+        def run(command, path, **kwargs):
+            ctx = registry.Ctx(policy, AuditLog(Path(tmp) / "logs"), schemas.new_call_id(), "demo")
+            response = registry.call(COMMANDS[command], {"path": str(path), **kwargs}, ctx)
+            print(command, json.dumps(response.get("data") or response.get("error"), ensure_ascii=False))
+            return response
+
+        if not run("search", directory, extension="txt")["ok"]:
+            return 1
+        response = run("read", source)
+        if not response["ok"]:
+            return 1
+        scores = [int(line.split()[-1]) for line in response["data"]["content"].splitlines()]
+        target = directory / "summary.txt"
+        if not run("write", target, content=f"平均分 {sum(scores) / len(scores):g}")["ok"]:
+            return 1
+        duplicate = run("write", target, content="duplicate")
+        result = run("read", target)
+        return int(duplicate.get("error", {}).get("code") != "E_EXISTS"
+                   or result.get("data", {}).get("content") != "平均分 90")
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    pol = _load_policy()
-    tool, targs = _dispatch(args)
-    result = registry.call(tool, targs, _ctx(pol, "cli"))
-
-    if args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-    elif not result.get("ok"):
-        err = result.get("error") or {}
-        print(f"[{err.get('code')}] {err.get('message')}", file=sys.stderr)
-        if err.get("hint"):
-            print(f"提示: {err['hint']}", file=sys.stderr)
+    args = build_parser().parse_args(argv)
+    if args.cmd == "desktop":
+        from .desktop import main as desktop
+        return desktop() or 0
+    if args.cmd == "demo":
+        return _demo()
+    if args.cmd == "init":
+        return _init(args.workspace)
+    if args.cmd == "client":
+        from .desktop_model import snippet
+        kinds = {"json": "JSON", "vscode": "VS Code", "codex": "Codex"}
+        print(snippet(runtime.client_config(), kinds[args.format]))
+        return 0
+    pol = runtime.load_policy()
+    ctx = registry.Ctx(pol, runtime.audit_log(pol), schemas.new_call_id(), "cli")
+    params = {k: v for k, v in vars(args).items() if k not in ("cmd", "json")}
+    result = registry.call(COMMANDS[args.cmd], params, ctx)
+    if args.json or result["ok"]:
+        print(json.dumps(result if args.json else result["data"], ensure_ascii=False, indent=2))
     else:
-        print(json.dumps(result["data"], ensure_ascii=False, indent=2))
-
-    return 0 if result.get("ok") else 1
+        err = result["error"]
+        print(f"[{err['code']}] {err['message']}", file=sys.stderr)
+        if err.get("hint"):
+            print(err["hint"], file=sys.stderr)
+    return 0 if result["ok"] else 1
 
 
 if __name__ == "__main__":
